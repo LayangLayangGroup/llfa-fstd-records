@@ -1,0 +1,9 @@
+{
+  "name": "llfa-frs",
+  "version": "1.0.0",
+  "private": true,
+  "description": "LLFA FSTD Records System",
+  "license": "UNLICENSED",
+  "scripts": { "tauri": "tauri", "ui": "cd ui && node build.mjs" },
+  "devDependencies": { "@tauri-apps/cli": "^2" }
+}

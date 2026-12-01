@@ -1,0 +1,182 @@
+import { h } from 'preact';
+import { useEffect, useState } from 'preact/hooks';
+import { call } from '../api.js';
+import { genF08 } from '../forms.js';
+import { useApp, useData, Err, Modal, Field, Input, Area, Select, SimSwitch, Pill, RecStatus, dmy, dmyhm, rid, todayIso, simShort } from '../ui.jsx';
+import { GenerateFooter, getMaster, saveGenerated, sealInfo, attachSigned, openRecord } from '../formsui.jsx';
+
+const SEV = { S: 'Severe', M: 'Moderate', m: 'Minor' };
+const IMPACT = { G: ['warn', 'Grounded'], L: ['caution', 'Limitation'], N: ['off', 'No impact'] };
+const STATUS = { O: ['caution', 'Open'], C: ['go', 'Closed'], D: ['info', 'Deferred'] };
+const nowLocal = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+
+function RaiseModal({ onClose, onDone }) {
+  const { sims, sim, toast, user } = useApp();
+  const [f, setF] = useState({ sim, raised_at: nowLocal(), reported_by: '', source: 'Flight Session', severity: 'M', impact: 'N', description: '', system: '', caam_required: false });
+  const [err, setErr] = useState('');
+  const set = (k) => (v) => setF({ ...f, [k]: v });
+  return (
+    <Modal wide title="Raise a defect (F08 Section 1)" sub="The Defect ID is given automatically and is never reused" onClose={onClose}
+      footer={[<button class="btn" onClick={onClose}>Cancel</button>, <button class="btn primary" onClick={async () => {
+        try { const r = await call('defect_create', f); toast(`Defect ${r.id} raised`); onDone(r.id); onClose(); } catch (e) { setErr(e.message); }
+      }}>Raise defect</button>]}>
+      <Err msg={err} />
+      <div class="form3">
+        <Field label="Simulator"><Select value={f.sim} onChange={set('sim')} options={sims.map((s) => [s.id, s.label])} /></Field>
+        <Field label="Date / time raised"><input class="i" type="datetime-local" value={f.raised_at} onChange={(e) => set('raised_at')(e.currentTarget.value)} /></Field>
+        <Field label="Reported by (name / position)" hint="Section 1 is completed by the Flight Instructor"><Input value={f.reported_by} onInput={set('reported_by')} placeholder="Capt. ... / Instructor" /></Field>
+        <Field label="Source"><Select value={f.source} onChange={set('source')} options={['Flight Session', 'Daily', 'Weekly', 'Monthly', '3-6 Month', 'QTG', 'Other']} /></Field>
+        <Field label="Severity"><Select value={f.severity} onChange={set('severity')} options={[['S', 'Severe (S)'], ['M', 'Moderate (M)'], ['m', 'Minor (m)']]} /></Field>
+        <Field label="Immediate impact"><Select value={f.impact} onChange={set('impact')} options={[['G', 'Device grounded, unusable'], ['L', 'Usable with limitation'], ['N', 'No immediate impact on training']]} /></Field>
+        <Field label="Description of defect" full><Area value={f.description} onInput={set('description')} rows={3} /></Field>
+        <Field label="System / equipment / area affected" full><Input value={f.system} onInput={set('system')} /></Field>
+        <Field label="Information to the Authority" full hint="Does this affect FSTD qualification level or safety of training? [CAD 1003 2.3]">
+          <label class="f check"><input type="checkbox" checked={f.caam_required} onChange={(e) => set('caam_required')(e.currentTarget.checked)} /><span>CAAM notification required</span></label>
+        </Field>
+      </div>
+    </Modal>
+  );
+}
+
+function DefectModal({ id, onClose, onChanged }) {
+  const { sims, toast, user } = useApp();
+  const { data, reload, error } = useData('defect_get', { id });
+  const [f, setF] = useState(null);
+  const [err, setErr] = useState('');
+  const [gen, setGen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (data) setF({ ...data.defect, caam_required: !!data.defect.caam_required, ccs_required: !!data.defect.ccs_required, released: data.defect.released == null ? true : !!data.defect.released, performed_by: data.defect.performed_by || user.full_name, released_by: data.defect.released_by || user.full_name });
+  }, [data]);
+  if (error) return <Modal title={id} onClose={onClose}><Err msg={error} /></Modal>;
+  if (!data || !f) return null;
+  const d = data.defect;
+  const closed = d.status === 'C';
+  const set = (k) => (v) => setF({ ...f, [k]: v });
+  const fields = ['caam_required', 'caam_ref', 'caam_date', 'corrective', 'parts', 'performed_by', 'action_at', 'ccs_required', 'ccs_ref', 'downtime_h', 'deferral_reason', 'deferral_caam_ref', 'back_in_service', 'released', 'release_reason', 'released_by', 'description', 'system', 'impact', 'severity'];
+  const save = async (status) => {
+    setErr('');
+    try {
+      const payload = {};
+      for (const k of fields) if (f[k] !== d[k] && !(f[k] === '' && d[k] == null)) payload[k] = f[k];
+      await call('defect_update', { id, status, fields: payload });
+      toast(status === 'C' ? `${id} closed and released` : status === 'D' ? `${id} deferred` : `${id} saved`);
+      reload();
+      onChanged();
+    } catch (e) { setErr(e.message); }
+  };
+  const simRow = sims.find((s) => s.id === d.sim_id);
+  const RO = closed ? { disabled: true } : {};
+  return (
+    <Modal wide title={`${d.id} · ${d.sim_id}`} sub={`${SEV[d.severity]} · ${IMPACT[d.impact][1]} · raised ${dmyhm(d.raised_at)} by ${d.reported_by}`} onClose={onClose}
+      note={closed ? 'Closed defect records are locked. Raise a new defect if the fault comes back.' : 'Closing needs Section 2 and 3 filled in; CAAM ref is required where notification applies.'}
+      footer={[
+        <button class="btn" onClick={() => setGen(true)}>Generate F08</button>,
+        !closed && <button class="btn" onClick={() => save(d.status)}>Save</button>,
+        !closed && <button class="btn" onClick={() => save('D')}>Defer</button>,
+        !closed && <button class="btn primary" onClick={() => save('C')}>Close and release to training</button>,
+        closed && <button class="btn" onClick={onClose}>Close window</button>,
+      ]}>
+      <Err msg={err} />
+      <div class="row" style={{ marginBottom: 10 }}><Pill kind={STATUS[d.status][0]}>{STATUS[d.status][1]}</Pill><Pill kind={IMPACT[d.impact][0]}>{IMPACT[d.impact][1]}</Pill>{d.caam_required ? <Pill kind={d.caam_ref ? 'go' : 'warn'}>CAAM {d.caam_ref || 'notification not recorded'}</Pill> : null}</div>
+      <h3>Section 1 · Open</h3>
+      <div class="form3">
+        <Field label="Description" full><Area value={f.description} onInput={set('description')} rows={2} {...RO} /></Field>
+        <Field label="System / area"><Input value={f.system} onInput={set('system')} {...RO} /></Field>
+        <Field label="Severity"><Select value={f.severity} onChange={set('severity')} options={[['S', 'Severe'], ['M', 'Moderate'], ['m', 'Minor']]} {...RO} /></Field>
+        <Field label="Impact"><Select value={f.impact} onChange={set('impact')} options={[['G', 'Grounded'], ['L', 'Usable with limitation'], ['N', 'No impact']]} {...RO} /></Field>
+        <Field label="CAAM notification"><label class="f check"><input type="checkbox" checked={f.caam_required} onChange={(e) => set('caam_required')(e.currentTarget.checked)} {...RO} /><span>Required</span></label></Field>
+        {f.caam_required && <><Field label="Notification ref."><Input value={f.caam_ref} onInput={set('caam_ref')} {...RO} /></Field><Field label="Date notified"><input class="i" type="date" value={f.caam_date || ''} onChange={(e) => set('caam_date')(e.currentTarget.value)} {...RO} /></Field></>}
+      </div>
+      <h3>Section 2 · Corrective action</h3>
+      <div class="form3">
+        <Field label="Corrective action taken" full><Area value={f.corrective} onInput={set('corrective')} rows={2} {...RO} /></Field>
+        <Field label="Parts / consumables used"><Input value={f.parts} onInput={set('parts')} {...RO} /></Field>
+        <Field label="Performed by (name / position)"><Input value={f.performed_by} onInput={set('performed_by')} {...RO} /></Field>
+        <Field label="Date / time of action"><input class="i" type="datetime-local" value={f.action_at || ''} onChange={(e) => set('action_at')(e.currentTarget.value)} {...RO} /></Field>
+        <Field label="Configuration change?" hint="Software, hardware or configuration changed (not a like-for-like swap)"><label class="f check"><input type="checkbox" checked={f.ccs_required} onChange={(e) => set('ccs_required')(e.currentTarget.checked)} {...RO} /><span>Needs an F05 CCS</span></label></Field>
+        {f.ccs_required && <Field label="F05 CCS reference"><Input value={f.ccs_ref} onInput={set('ccs_ref')} {...RO} /></Field>}
+      </div>
+      <h3>Section 3 · Close / release to training</h3>
+      <div class="form3">
+        <Field label="Downtime hours" hint="Technical downtime; feeds the F07"><input class="i" type="number" min="0" step="0.25" value={f.downtime_h ?? ''} onInput={(e) => set('downtime_h')(e.currentTarget.value)} {...RO} /></Field>
+        <Field label="Back to serviceable"><input class="i" type="datetime-local" value={f.back_in_service || ''} onChange={(e) => set('back_in_service')(e.currentTarget.value)} {...RO} /></Field>
+        <Field label="Released by"><Input value={f.released_by} onInput={set('released_by')} {...RO} /></Field>
+        <Field label="Released to training?"><Select value={f.released ? 'y' : 'n'} onChange={(v) => set('released')(v === 'y')} options={[['y', 'Yes'], ['n', 'No']]} {...RO} /></Field>
+        {!f.released && <Field label="Reason not released"><Input value={f.release_reason} onInput={set('release_reason')} {...RO} /></Field>}
+        <Field label="Deferral reason" hint="Only if deferring"><Input value={f.deferral_reason} onInput={set('deferral_reason')} {...RO} /></Field>
+        <Field label="CAAM approval ref. (deferral)"><Input value={f.deferral_caam_ref} onInput={set('deferral_caam_ref')} {...RO} /></Field>
+      </div>
+      <h3>F08 forms and evidence</h3>
+      {data.records.length === 0 && <p class="small muted">No F08 generated yet.</p>}
+      {data.records.filter((r) => r.status !== 'superseded').map((r) => (
+        <div class="row small" style={{ padding: '4px 0' }}>
+          <button class="btn ghost sm" onClick={() => openRecord(r.id, toast)}>{rid(r.id)}</button><span>{r.title}</span><RecStatus r={r} />
+          {r.kind === 'generated' && !r.signed_copy && <button class="btn sm" onClick={() => attachSigned(r, toast, reload)}>Attach signed copy</button>}
+        </div>
+      ))}
+      <details style={{ marginTop: 12 }}><summary class="small muted">History ({data.events.length} entries)</summary>
+        {data.events.map((e) => <div class="small"><span class="muted">#{e.seq} {dmyhm(e.ts)} {e.user}</span> · {e.action.replace(/_/g, ' ')}</div>)}
+      </details>
+      {gen && (
+        <F08Gen d={d} simRow={simRow} onClose={() => setGen(false)} onDone={reload} />
+      )}
+    </Modal>
+  );
+}
+
+function F08Gen({ d, simRow, onClose, onDone }) {
+  const { toast } = useApp();
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  return (
+    <Modal title={`Generate F08 for ${d.id}`} sub="Fills the LLFA Defect Log Form with what is recorded now" onClose={onClose}
+      footer={<GenerateFooter onClose={onClose} busy={busy} setBusy={setBusy} setErr={setErr} purpose={`F08 ${d.id}`}
+        build={async (esign) => genF08({ ...(await sealInfo()), master: (await getMaster('LLFA-SIM-F08')).bytes, simShort: simRow?.short, defect: d, esign: esign && { ...esign, role: 'released by' } })}
+        save={async (bytes, status) => { const id = await saveGenerated({ sim: d.sim_id, rtype: 'F08', period: (d.raised_at || '').slice(0, 7), title: `Defect Log ${d.id}`, bytes, status, linked_entity: 'defect', linked_id: d.id }); toast(`F08 saved as ${rid(id)}`); onDone(); }} />}>
+      <Err msg={err} />
+      <p>Status now: <b>{STATUS[d.status][1]}</b>. {d.status !== 'C' && 'You can generate it again after the defect is closed; earlier unsigned versions are kept as superseded.'}</p>
+    </Modal>
+  );
+}
+
+export default function Defects({ params }) {
+  const { sims } = useApp();
+  const [sim, setSim] = useState('');
+  const [status, setStatus] = useState('all');
+  const { data, reload, error } = useData('defects_list', { sim, status });
+  const [open, setOpen] = useState(params.open || null);
+  const [raise, setRaise] = useState(false);
+  return (
+    <div class="page">
+      <div class="head">
+        <div><h1>Defects</h1><p>One F08 per defect, through Open, Corrective action and Close. IDs run D-YYYY-NNN and are never reused.</p></div>
+        <div class="tools">
+          <SimSwitch sims={sims} value={sim} onChange={setSim} allowAll />
+          <div class="seg">{[['all', 'All'], ['open', 'Open & deferred'], ['C', 'Closed']].map(([k, t]) => <button class={status === k ? 'on' : ''} onClick={() => setStatus(k)}>{t}</button>)}</div>
+          <button class="btn primary" onClick={() => setRaise(true)}>Raise defect</button>
+        </div>
+      </div>
+      <Err msg={error} />
+      <div class="tablewrap">
+        <table class="log">
+          <thead><tr><th>Defect ID</th><th>Simulator</th><th>Raised</th><th>Description</th><th>Severity</th><th>Impact</th><th>CAAM</th><th>Downtime</th><th>Status</th></tr></thead>
+          <tbody>
+            {data?.length === 0 && <tr><td colSpan={9} class="empty">No defects recorded. Raise one as soon as a fault is found, however small.</td></tr>}
+            {data?.map((d) => (
+              <tr class="click" onClick={() => setOpen(d.id)}>
+                <td class="nowrap"><b>{d.id}</b></td><td>{simShort(d.sim_id)}</td><td class="nowrap small">{dmy(d.raised_at)}</td><td>{d.description}</td><td>{SEV[d.severity]}</td>
+                <td><Pill kind={IMPACT[d.impact][0]}>{IMPACT[d.impact][1]}</Pill></td>
+                <td>{d.caam_required ? (d.caam_ref ? 'Notified' : <Pill kind="warn">Pending</Pill>) : 'No'}</td>
+                <td class="num">{d.downtime_h != null ? `${d.downtime_h} h` : ''}</td>
+                <td><Pill kind={STATUS[d.status][0]}>{STATUS[d.status][1]}</Pill>{d.closed_date && <div class="small muted">{dmy(d.closed_date)}</div>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {raise && <RaiseModal onClose={() => setRaise(false)} onDone={(id) => { reload(); setOpen(id); }} />}
+      {open && <DefectModal id={open} onClose={() => setOpen(null)} onChanged={reload} />}
+    </div>
+  );
+}

@@ -1,0 +1,3 @@
+146f8ed1089e30a150321a28d7f607e91b09c722 Tue Nov 24 17:25:30 2026 +0800
+Built from qtg-review-tool/qrt with scripts/build.py; file is unchanged.
+77b111da94740954485816548142ace588db0cffa46788c9e65a3879d427307c  dist/index.html
