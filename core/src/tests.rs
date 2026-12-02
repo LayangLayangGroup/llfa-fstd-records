@@ -99,6 +99,14 @@ fn full_month_and_tamper_detection() {
     fs::write(run.join("QRT_F03A_draft_Q2.html"), "<html>F03A</html>").unwrap();
     let info = ok(&mut app, "qtg_inspect", json!({"folder": run.to_string_lossy()}));
     assert_eq!(info["files"], 3);
+    // Picking a folder inside the run, or the folder that holds it, still finds the run.
+    let sub = ok(&mut app, "qtg_inspect", json!({"folder": run.join("QTG Plots").to_string_lossy()}));
+    assert_eq!(sub["folder"], info["folder"]);
+    let up = ok(&mut app, "qtg_inspect", json!({"folder": inbox.to_string_lossy()}));
+    assert_eq!(up["folder"], info["folder"]);
+    let raw = tmp.path().join("NyaPlane_copy");
+    fs::create_dir_all(raw.join("QTG Data")).unwrap();
+    assert!(err(&mut app, "qtg_inspect", json!({"folder": raw.to_string_lossy()})).contains("not been archived by QRT"));
     assert!(info["has_f03a"].as_bool().unwrap());
     assert!(err(&mut app, "qtg_file", json!({"sim": "TRC4000-C172G-31", "folder": run.to_string_lossy(), "date": "2026-11-19", "block": "Q2"})).contains("not TRC4000"));
     let q = ok(&mut app, "qtg_file", json!({"sim": sim, "folder": run.to_string_lossy(), "date": "2026-11-19", "block": "Q2", "task_ids": [id_of("QTG")], "f09": {"work": "QTG Run (Q2)", "comments": "Completed - see QTG report"}}));

@@ -50,6 +50,7 @@ function FileRunModal({ sim, block, onClose, onDone }) {
       footer={[<button class="btn" onClick={onClose}>Cancel</button>, info && <button class="btn primary" disabled={busy || mismatch || !b} onClick={submit}>File {f.block} run</button>]}>
       <Err msg={err} />
       <button class="btn" onClick={choose}>{info ? 'Choose a different folder…' : 'Choose run folder…'}</button>
+      {!info && <p class="small muted" style={{ marginTop: 8 }}>Choose the folder QRT made when you pressed Archive, for example <b>QTG Review Tool\TRC5000_2026-11-20_1221_Run</b>. Picking a folder inside it, or the folder that holds it, also works.</p>}
       {info && (
         <div style={{ marginTop: 12 }}>
           {mismatch && <div class="errbox">This run is for {info.device}, not {sim}.</div>}

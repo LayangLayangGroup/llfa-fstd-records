@@ -1252,11 +1252,8 @@ impl App {
 
     // ================= QTG =================
     fn qtg_inspect(&self, a: &Value) -> R<Value> {
-        let folder = PathBuf::from(s(a, "folder")?);
+        let folder = find_qrt_run(&PathBuf::from(s(a, "folder")?))?;
         let rr = folder.join("QRT_run_record.json");
-        if !rr.is_file() {
-            return Err("This is not a QRT run folder (QRT_run_record.json not found). Choose the run folder that QRT archived.".into());
-        }
         let v: Value = serde_json::from_str(&fs::read_to_string(&rr).map_err(e)?).map_err(|x| format!("QRT_run_record.json cannot be read: {x}"))?;
         let mut blocks = vec![];
         if let Some(q) = v.get("quarters").and_then(|x| x.as_object()) {
@@ -1307,7 +1304,7 @@ impl App {
         }
         let date = s(a, "date")?;
         let d = parse(&date)?;
-        let src = PathBuf::from(s(a, "folder")?);
+        let src = find_qrt_run(&PathBuf::from(s(a, "folder")?))?;
         let block = so(a, "block").unwrap_or_default();
         let root = self.root()?.to_path_buf();
         let task_ids = Self::ids(a, "task_ids");
@@ -1764,4 +1761,45 @@ pub(crate) fn parse_csv(t: &str) -> Vec<Vec<String>> {
         rows.push(row);
     }
     rows
+}
+
+/// Finds the QRT run folder from what was picked: the run folder itself, a folder inside it
+/// (QTG Data, QTG Plots...), or a folder holding exactly one archived run.
+pub(crate) fn find_qrt_run(picked: &Path) -> Result<PathBuf, String> {
+    const RR: &str = "QRT_run_record.json";
+    if picked.join(RR).is_file() {
+        return Ok(picked.to_path_buf());
+    }
+    for up in picked.ancestors().skip(1).take(2) {
+        if up.join(RR).is_file() {
+            return Ok(up.to_path_buf());
+        }
+    }
+    let mut found: Vec<PathBuf> = walkdir::WalkDir::new(picked)
+        .min_depth(1)
+        .max_depth(3)
+        .into_iter()
+        .flatten()
+        .filter(|en| en.file_type().is_file() && en.file_name() == RR)
+        .filter_map(|en| en.path().parent().map(|p| p.to_path_buf()))
+        .collect();
+    found.sort();
+    match found.len() {
+        1 => Ok(found.remove(0)),
+        0 => {
+            let nyaplane = picked.join("QTG Data").is_dir()
+                || picked.join("AQTG Results Cur").is_dir()
+                || picked.file_name().map(|n| n.to_string_lossy().contains("QTG")).unwrap_or(false);
+            if nyaplane {
+                Err("This folder has QTG data but has not been archived by QRT yet. Open the \"QTG Review Tool\" tab, load this folder, review it and press Archive. Then file the folder QRT creates (it contains QRT_run_record.json). If QRT saved a .zip, extract it first.".into())
+            } else {
+                Err("No QRT run found in this folder. Choose the run folder that QRT archived (for example ...\\QTG Review Tool\\TRC5000_2026-11-20_1221_Run). It contains QRT_run_record.json. If QRT saved a .zip, extract it first.".into())
+            }
+        }
+        _ => Err(format!(
+            "This folder holds {} QRT runs: {}. Choose the one for this quarter.",
+            found.len(),
+            found.iter().map(|p| p.strip_prefix(picked).unwrap_or(p).to_string_lossy().to_string()).collect::<Vec<_>>().join(", ")
+        )),
+    }
 }
