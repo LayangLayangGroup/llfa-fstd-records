@@ -7,6 +7,7 @@ pub mod audit;
 pub mod catalog;
 pub mod dates;
 pub mod db;
+pub mod layout;
 pub mod ops;
 pub mod ops2;
 pub mod tasks;
@@ -19,6 +20,7 @@ use serde_json::{json, Map, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+use layout::Layout;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const APP_NAME: &str = "LLFA FSTD Records System";
@@ -49,6 +51,11 @@ impl User {
 pub struct App {
     pub config_dir: PathBuf,
     pub root: Option<PathBuf>,
+    pub lay: Option<Layout>,
+    /// Audit-trail position of the last database snapshot written to the record folders.
+    pub snap_seq: std::cell::Cell<i64>,
+    pub snap_at: std::cell::Cell<Option<Instant>>,
+    pub snap_error: std::cell::RefCell<Option<String>>,
     pub db: Option<Connection>,
     pub user: Option<User>,
     pub last_call: Instant,
@@ -136,17 +143,29 @@ pub fn check_password(pw: &str, hash: &str) -> bool {
     PasswordHash::new(hash).map(|h| Argon2::default().verify_password(pw.as_bytes(), &h).is_ok()).unwrap_or(false)
 }
 
-const OPEN_CMDS: &[&str] = &["app_state", "setup_root", "open_root", "create_first_admin", "login", "logout", "suggest_roots"];
+const OPEN_CMDS: &[&str] = &["app_state", "setup_root", "open_root", "setup_split", "connect_split", "inspect_folder", "setup_hints", "create_first_admin", "login", "logout", "suggest_roots", "flush"];
 const ADMIN_CMDS: &[&str] = &[
-    "user_create", "user_update", "user_reset_password", "sim_update", "settings_set", "programme_update", "programme_add",
+    "user_create", "user_update", "user_reset_password", "handover", "sim_update", "settings_set", "programme_update", "programme_add",
 ];
 
 impl App {
     pub fn new(config_dir: PathBuf) -> App {
-        let mut app = App { config_dir, root: None, db: None, user: None, last_call: Instant::now(), pending: Default::default() };
+        let mut app = App {
+            config_dir, root: None, lay: None, db: None, user: None, last_call: Instant::now(), pending: Default::default(),
+            snap_seq: std::cell::Cell::new(0), snap_at: std::cell::Cell::new(None), snap_error: Default::default(),
+        };
         if let Ok(txt) = fs::read_to_string(app.config_file()) {
             if let Ok(v) = serde_json::from_str::<Value>(&txt) {
-                if let Some(r) = v.get("root").and_then(|x| x.as_str()) {
+                if let Some(list) = v.pointer("/layout/sims").and_then(|x| x.as_array()) {
+                    let sims: Vec<(String, PathBuf)> = list
+                        .iter()
+                        .filter_map(|x| Some((x.get(0)?.as_str()?.to_string(), PathBuf::from(x.get(1)?.as_str()?))))
+                        .collect();
+                    let db = app.config_dir.join("frs.db");
+                    if !sims.is_empty() && db.is_file() {
+                        let _ = app.open_layout(Layout::split(sims, db));
+                    }
+                } else if let Some(r) = v.get("root").and_then(|x| x.as_str()) {
                     let p = PathBuf::from(r);
                     if p.join("00_System").join("frs.db").is_file() {
                         let _ = app.open_db(&p);
@@ -166,6 +185,24 @@ impl App {
     }
     pub fn root(&self) -> R<&Path> {
         self.root.as_deref().ok_or_else(|| "The records folder is not open".to_string())
+    }
+    pub fn layout(&self) -> R<&Layout> {
+        self.lay.as_ref().ok_or_else(|| "The records folder is not open".to_string())
+    }
+    /// Absolute path of a record path stored in the database.
+    pub fn abs(&self, rel: &str) -> R<PathBuf> {
+        Ok(self.layout()?.abs(rel))
+    }
+    /// Record path (as stored in the database) of a file inside the records folders.
+    pub fn rel(&self, p: &Path) -> R<String> {
+        self.layout()?.rel(p)
+    }
+    pub fn sim_dir(&self, sim: &str) -> R<PathBuf> {
+        Ok(self.layout()?.sim_dir(sim))
+    }
+    /// The department folder (library, reports, audit packs).
+    pub fn dept(&self) -> R<PathBuf> {
+        Ok(self.layout()?.dept.clone())
     }
     pub fn me(&self) -> R<&User> {
         self.user.as_ref().ok_or_else(|| "Please sign in".to_string())
@@ -197,6 +234,9 @@ impl App {
         self.pending.borrow_mut().clear();
         let res = f(self).and_then(|v| db.execute_batch("COMMIT").map(|_| v).map_err(e));
         let written: Vec<PathBuf> = self.pending.borrow_mut().drain(..).collect();
+        if res.is_ok() {
+            self.mirror_paths(&written);
+        }
         if res.is_err() {
             let _ = db.execute_batch("ROLLBACK");
             // Nothing half-filed is left behind: remove files written by the failed step.
@@ -219,12 +259,23 @@ impl App {
     pub fn call(&mut self, cmd: &str, a: &Value) -> R<Value> {
         // Idle sign-out (enforced here as well as in the window).
         let idle_min: u64 = self.setting("idle_lock_minutes").parse().unwrap_or(15).max(1);
-        if self.user.is_some() && self.last_call.elapsed().as_secs() > idle_min * 60 && cmd != "logout" {
+        if self.user.is_some() && self.uses_password() && self.last_call.elapsed().as_secs() > idle_min * 60 && cmd != "logout" {
             let name = self.uname();
             let _ = self.log("session_timeout", "user", &name, json!({}));
             self.user = None;
         }
         self.last_call = Instant::now();
+        if self.user.is_none() && self.db.is_some() && !self.uses_password() {
+            let _ = self.auto_user();
+        }
+        let res = self.call_inner(cmd, a);
+        if res.is_ok() && self.db.is_some() {
+            let _ = self.snapshot(cmd == "flush");
+        }
+        res
+    }
+
+    fn call_inner(&mut self, cmd: &str, a: &Value) -> R<Value> {
         if !OPEN_CMDS.contains(&cmd) {
             let u = self.me()?;
             if ADMIN_CMDS.contains(&cmd) && !u.is_admin() {
@@ -235,6 +286,17 @@ impl App {
             "app_state" => self.app_state(),
             "suggest_roots" => self.suggest_roots(),
             "setup_root" => self.setup_root(a),
+            "setup_split" => self.setup_split(a),
+            "connect_split" => self.connect_split(a),
+            "inspect_folder" => self.inspect_folder(a),
+            "setup_hints" => self.setup_hints(),
+            "flush" => Ok(json!({"ok": true, "snapshot_error": *self.snap_error.borrow()})),
+            "handover" => self.handover(a),
+            "mirror_sync" => {
+                let r = self.mirror_sync()?;
+                self.snapshot(true)?;
+                Ok(r)
+            }
             "open_root" => self.open_root(a),
             "create_first_admin" => self.create_first_admin(a),
             "login" => self.login(a),
@@ -268,6 +330,9 @@ impl App {
         Ok(json!({
             "app": APP_NAME, "version": VERSION,
             "root": self.root.as_ref().map(|p| p.to_string_lossy().to_string()),
+            "layout": self.lay.as_ref().map(|l| l.to_json()),
+            "uses_password": self.db.is_some() && self.uses_password(),
+            "snapshot_error": *self.snap_error.borrow(),
             "has_users": has_users,
             "user": self.user.as_ref().map(|u| u.json()),
             "must_change": self.user.as_ref().and_then(|u| self.db.as_ref().and_then(|db| db.query_row("SELECT must_change FROM users WHERE id=?1", [u.id], |r| r.get::<_, i64>(0)).ok())).unwrap_or(0) == 1,
@@ -277,6 +342,37 @@ impl App {
             "org": if self.db.is_some() { self.setting("org_name") } else { String::new() },
             "idle_lock_minutes": self.setting("idle_lock_minutes").parse::<i64>().unwrap_or(15),
         }))
+    }
+
+    /// Google Drive folders on this computer and the LLFA document list, for the set-up screens.
+    fn setup_hints(&self) -> R<Value> {
+        let mut drives = vec![];
+        #[cfg(windows)]
+        for l in b'D'..=b'Z' {
+            let p = PathBuf::from(format!("{}:\\My Drive", l as char));
+            if p.is_dir() {
+                drives.push(p.to_string_lossy().to_string());
+            }
+        }
+        let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from);
+        let mut library = None;
+        if let Some(h) = &home {
+            if let Ok(rd) = fs::read_dir(h) {
+                for en in rd.flatten() {
+                    let n = en.file_name().to_string_lossy().to_string();
+                    if n.starts_with("My Drive") || n.starts_with("Google Drive") {
+                        drives.push(en.path().to_string_lossy().to_string());
+                    }
+                }
+            }
+            for c in [h.join("Desktop").join("LLFA works").join("FRS_Document_Library_Import.csv"), h.join("OneDrive").join("Desktop").join("LLFA works").join("FRS_Document_Library_Import.csv")] {
+                if c.is_file() {
+                    library = Some(c.to_string_lossy().to_string());
+                    break;
+                }
+            }
+        }
+        Ok(json!({"drives": drives, "library_list": library}))
     }
 
     fn suggest_roots(&self) -> R<Value> {
@@ -294,20 +390,196 @@ impl App {
     }
 
     fn open_db(&mut self, root: &Path) -> R<()> {
-        let dbp = root.join("00_System").join("frs.db");
-        let db = Connection::open(&dbp).map_err(|x| format!("Cannot open the records database: {x}"))?;
+        self.open_layout(Layout::single(root))
+    }
+
+    fn open_layout(&mut self, lay: Layout) -> R<()> {
+        if let Some(d) = lay.db.parent() {
+            fs::create_dir_all(d).map_err(e)?;
+        }
+        let db = Connection::open(&lay.db).map_err(|x| format!("Cannot open the records database: {x}"))?;
         db.busy_timeout(std::time::Duration::from_secs(5)).map_err(e)?;
         db::migrate(&db)?;
         self.db = Some(db);
-        self.root = Some(root.to_path_buf());
+        self.root = Some(lay.dept.clone());
+        self.lay = Some(lay);
         self.user = None;
+        self.snap_seq.set(-1);
+        self.snap_at.set(None);
+        if !self.uses_password() {
+            let _ = self.auto_user();
+        }
         Ok(())
     }
 
     fn save_config(&self) -> R<()> {
         fs::create_dir_all(&self.config_dir).map_err(e)?;
-        let root = self.root.as_ref().map(|p| p.to_string_lossy().to_string());
-        fs::write(self.config_file(), serde_json::to_string_pretty(&json!({"root": root})).unwrap()).map_err(e)
+        let v = self.lay.as_ref().map(|l| l.config_json()).unwrap_or(json!({}));
+        fs::write(self.config_file(), serde_json::to_string_pretty(&v).unwrap()).map_err(e)
+    }
+
+    /// True when the department chose to sign in with passwords (FRS 1.x records with passwords set).
+    pub fn uses_password(&self) -> bool {
+        self.setting("require_password") == "1"
+    }
+
+    /// Opens FRS as the department's current person (no sign-in screen).
+    fn auto_user(&mut self) -> R<()> {
+        let want: i64 = self.setting("current_user_id").parse().unwrap_or(0);
+        let id: Option<i64> = self
+            .db()?
+            .query_row(
+                "SELECT id FROM users WHERE active=1 ORDER BY (id=?1) DESC, (role='manager') DESC, id LIMIT 1",
+                [want],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(e)?;
+        if let Some(id) = id {
+            self.load_user(id)?;
+        }
+        Ok(())
+    }
+
+    /// Hands the department over to a new person. The previous person's entries keep their name.
+    fn handover(&mut self, a: &Value) -> R<Value> {
+        let old = self.me()?.clone();
+        let full = s(a, "full_name")?;
+        let short = so(a, "short_name").unwrap_or_else(|| full.split_whitespace().next().unwrap_or(&full).to_string());
+        let mut base: String = short.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        if base.is_empty() {
+            base = "user".into();
+        }
+        let mut username = base.clone();
+        let mut n = 2;
+        while self.db()?.query_row("SELECT COUNT(*) FROM users WHERE username=?1", [&username], |r| r.get::<_, i64>(0)).map_err(e)? > 0 {
+            username = format!("{base}{n}");
+            n += 1;
+        }
+        let id = self.tx(|app| {
+            app.db()?
+                .execute(
+                    "INSERT INTO users(username,full_name,short_name,staff_id,position,role,pw_hash,must_change,created_at) VALUES(?1,?2,?3,?4,?5,'manager','',0,?6)",
+                    params![username, full, short, so(a, "staff_id"), so(a, "position").unwrap_or_else(|| "Simulator Manager".into()), dates::now_ts()],
+                )
+                .map_err(e)?;
+            let id = app.db()?.last_insert_rowid();
+            if !bo(a, "keep_previous") {
+                app.db()?.execute("UPDATE users SET active=0 WHERE id=?1", [old.id]).map_err(e)?;
+            }
+            app.db()?.execute("INSERT OR REPLACE INTO settings(k,v) VALUES('current_user_id', ?1)", [id.to_string()]).map_err(e)?;
+            app.log("handover", "user", &username, json!({"from": old.full_name, "from_user": old.username, "to": full, "staff_id": so(a, "staff_id"), "position": so(a, "position"), "previous_kept_active": bo(a, "keep_previous")}))?;
+            Ok(id)
+        })?;
+        self.load_user(id)?;
+        self.app_state()
+    }
+
+    /// Writes a copy of the database into the Department folder(s) when something changed.
+    pub fn snapshot(&self, force: bool) -> R<()> {
+        let Some(lay) = self.lay.as_ref() else { return Ok(()) };
+        let targets = lay.snapshot_paths();
+        if targets.is_empty() {
+            return Ok(());
+        }
+        let seq: i64 = self.db()?.query_row("SELECT COALESCE(MAX(seq),0) FROM events", [], |r| r.get(0)).map_err(e)?;
+        if seq == self.snap_seq.get() && !force {
+            return Ok(());
+        }
+        if !force {
+            if let Some(t) = self.snap_at.get() {
+                if t.elapsed().as_secs() < 20 {
+                    return Ok(());
+                }
+            }
+        }
+        let tmp = self.config_dir.join("frs_snapshot.tmp");
+        let _ = fs::remove_file(&tmp);
+        self.db()?.execute("VACUUM INTO ?1", [tmp.to_string_lossy().to_string()]).map_err(e)?;
+        let mut errs = vec![];
+        for t in &targets {
+            let r = (|| -> R<()> {
+                let dir = t.parent().unwrap();
+                fs::create_dir_all(dir).map_err(e)?;
+                let part = dir.join("frs_snapshot.db.part");
+                fs::copy(&tmp, &part).map_err(e)?;
+                fs::rename(&part, t).map_err(e)?;
+                Ok(())
+            })();
+            if let Err(x) = r {
+                errs.push(format!("{}: {x}", t.display()));
+            }
+        }
+        let _ = fs::remove_file(&tmp);
+        self.snap_at.set(Some(Instant::now()));
+        if errs.is_empty() {
+            self.snap_seq.set(seq);
+            *self.snap_error.borrow_mut() = None;
+            Ok(())
+        } else {
+            let m = format!("The database copy could not be written to: {}. Check that Google Drive is running.", errs.join("; "));
+            *self.snap_error.borrow_mut() = Some(m.clone());
+            Err(m)
+        }
+    }
+
+    /// Copies newly filed department files to the second Department folder.
+    pub fn mirror_paths(&self, written: &[PathBuf]) {
+        let Some(lay) = self.lay.as_ref() else { return };
+        let Some(m) = lay.mirror.as_ref() else { return };
+        for p in written {
+            if !p.starts_with(&lay.dept) {
+                continue;
+            }
+            let relp = vault::rel(&lay.dept, p);
+            let target = vault::abs(m, &relp);
+            if p.is_dir() {
+                let _ = vault::seal_copy_dir(p, &target);
+            } else if p.is_file() && !target.exists() {
+                let _ = vault::seal_copy(p, &target);
+            }
+        }
+    }
+
+    /// Makes the second Department folder complete (after it was offline, or after connecting).
+    pub fn mirror_sync(&self) -> R<Value> {
+        let lay = self.layout()?;
+        let Some(m) = lay.mirror.clone() else { return Ok(json!({"copied": 0, "different": []})) };
+        let mut copied = 0;
+        let mut different = vec![];
+        let mut items: Vec<(String, String)> = vec![];
+        for r in query(self.db()?, "SELECT rel_path, sha256, kind FROM records", &[])? {
+            let relp = r["rel_path"].as_str().unwrap_or("").to_string();
+            if lay.is_dept(&relp) && r["kind"].as_str() != Some("folder") {
+                items.push((relp, r["sha256"].as_str().unwrap_or("").to_string()));
+            }
+        }
+        for r in query(self.db()?, "SELECT rel_path, sha256 FROM record_files", &[])? {
+            let relp = r["rel_path"].as_str().unwrap_or("").to_string();
+            if lay.is_dept(&relp) {
+                items.push((relp, r["sha256"].as_str().unwrap_or("").to_string()));
+            }
+        }
+        for (relp, sha) in items {
+            let src = lay.abs(&relp);
+            let target = vault::abs(&m, &relp);
+            if target.is_file() {
+                if let Ok((h, _)) = vault::sha256_file(&target) {
+                    if h != sha {
+                        different.push(relp);
+                    }
+                }
+            } else if src.is_file() {
+                vault::seal_copy(&src, &target)?;
+                copied += 1;
+            }
+        }
+        let readme = lay.dept.join("README_FOR_AUDITORS.txt");
+        if readme.is_file() && !m.join("README_FOR_AUDITORS.txt").is_file() {
+            fs::create_dir_all(&m).map_err(e)?;
+            fs::copy(&readme, m.join("README_FOR_AUDITORS.txt")).map_err(e)?;
+        }
+        Ok(json!({"copied": copied, "different": different, "mirror": m.to_string_lossy()}))
     }
 
     /// Opens an existing records folder (e.g. after moving or restoring it).
@@ -322,7 +594,7 @@ impl App {
         self.app_state()
     }
 
-    /// Creates the records folder structure and a new database.
+    /// Creates the records folder structure and a new database (single-folder layout).
     fn setup_root(&mut self, a: &Value) -> R<Value> {
         let root = PathBuf::from(s(a, "root")?);
         if root.join("00_System").join("frs.db").is_file() {
@@ -331,13 +603,131 @@ impl App {
         if root.is_dir() && fs::read_dir(&root).map_err(e)?.next().is_some() {
             return Err("That folder is not empty. Choose a new or empty folder for the records.".into());
         }
-        fs::create_dir_all(root.join("00_System").join("signatures")).map_err(|x| format!("Cannot create the records folder: {x}"))?;
-        for sub in catalog::ORG_SUBFOLDERS {
-            fs::create_dir_all(root.join("01_Organisation").join(sub)).map_err(e)?;
-        }
-        fs::create_dir_all(root.join("90_Audit_Packs")).map_err(e)?;
-        fs::create_dir_all(root.join("09_Reports_and_Dossiers")).map_err(e)?;
+        fs::create_dir_all(root.join("00_System")).map_err(|x| format!("Cannot create the records folder: {x}"))?;
         self.open_db(&root)?;
+        self.init_records(a)?;
+        self.save_config()?;
+        self.app_state()
+    }
+
+    fn split_args(a: &Value) -> R<Vec<(String, PathBuf)>> {
+        let list = a.get("sims").and_then(|v| v.as_array()).ok_or("Choose a folder for each simulator")?;
+        let mut out = vec![];
+        for x in list {
+            let id = s(x, "id")?;
+            let folder = PathBuf::from(s(x, "folder").map_err(|_| format!("Choose a folder for {id}"))?);
+            out.push((id, folder));
+        }
+        if out.len() < 2 {
+            return Err("Choose a folder for each simulator".into());
+        }
+        for (k, (ida, pa)) in out.iter().enumerate() {
+            for (idb, pb) in out.iter().skip(k + 1) {
+                if pa == pb || pa.starts_with(pb) || pb.starts_with(pa) {
+                    return Err(format!("{ida} and {idb} need two separate folders (one in each simulator's Google Drive)"));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Reports what a chosen folder holds (for the set-up screens).
+    fn inspect_folder(&self, a: &Value) -> R<Value> {
+        let p = PathBuf::from(s(a, "folder")?);
+        let snap = p.join(layout::DEPT_FOLDER).join("00_System").join("frs_snapshot.db");
+        let info = if snap.is_file() { snapshot_info(&snap).ok() } else { None };
+        let subs: Vec<String> = fs::read_dir(&p).map(|rd| rd.flatten().filter(|d| d.path().is_dir()).map(|d| d.file_name().to_string_lossy().to_string()).collect()).unwrap_or_default();
+        Ok(json!({
+            "folder": p.to_string_lossy(), "exists": p.is_dir(),
+            "empty": p.is_dir() && fs::read_dir(&p).map(|mut r| r.next().is_none()).unwrap_or(true),
+            "subfolders": subs, "snapshot": info, "single_db": p.join("00_System").join("frs.db").is_file(),
+        }))
+    }
+
+    /// New records split by simulator: each simulator's folder in its own place (Google Drive),
+    /// department part in the first and copied to the second.
+    fn setup_split(&mut self, a: &Value) -> R<Value> {
+        let sims = Self::split_args(a)?;
+        for (id, p) in &sims {
+            if p.join(layout::DEPT_FOLDER).join("00_System").join("frs_snapshot.db").is_file() {
+                return Err(format!("{} already holds FRS records. Use \"Connect existing records\" instead.", p.display()));
+            }
+            if p.join(id).exists() || p.join(layout::DEPT_FOLDER).exists() {
+                return Err(format!("{} already has a {id} or {} folder. Choose a new, empty folder.", p.display(), layout::DEPT_FOLDER));
+            }
+            fs::create_dir_all(p).map_err(|x| format!("Cannot use {}: {x}", p.display()))?;
+        }
+        let db = self.config_dir.join("frs.db");
+        fs::create_dir_all(&self.config_dir).map_err(e)?;
+        if db.is_file() {
+            let keep = self.config_dir.join(format!("frs.db.previous-{}", chrono::Local::now().format("%Y%m%d_%H%M%S")));
+            self.db = None;
+            fs::rename(&db, keep).map_err(e)?;
+        }
+        self.open_layout(Layout::split(sims, db))?;
+        self.init_records(a)?;
+        self.save_config()?;
+        self.snapshot(true)?;
+        self.app_state()
+    }
+
+    /// Connects records that already exist (new computer, or a new person taking over).
+    fn connect_split(&mut self, a: &Value) -> R<Value> {
+        let sims = Self::split_args(a)?;
+        let mut best: Option<(i64, PathBuf, Value)> = None;
+        for (id, p) in &sims {
+            if !p.join(id).is_dir() {
+                return Err(format!("{} has no {id} folder. Choose the folder that holds the {id} records.", p.display()));
+            }
+            let snap = p.join(layout::DEPT_FOLDER).join("00_System").join("frs_snapshot.db");
+            if snap.is_file() {
+                let info = snapshot_info(&snap)?;
+                let seq = info["seq"].as_i64().unwrap_or(0);
+                if best.as_ref().map(|b| seq > b.0).unwrap_or(true) {
+                    best = Some((seq, snap, info));
+                }
+            }
+        }
+        let Some((seq, snap, info)) = best else {
+            return Err("No FRS database copy was found in the Department folders. Check that Google Drive has finished downloading.".into());
+        };
+        if info["chain_ok"] != json!(true) {
+            return Err("The database copy failed its audit-trail check. Nothing was connected; contact the Simulator Manager.".into());
+        }
+        let db = self.config_dir.join("frs.db");
+        fs::create_dir_all(&self.config_dir).map_err(e)?;
+        let local_seq = if db.is_file() { snapshot_info(&db).ok().and_then(|v| v["seq"].as_i64()).unwrap_or(-1) } else { -1 };
+        let local_same = db.is_file() && snapshot_info(&db).ok().map(|v| v["records_id"] == info["records_id"]).unwrap_or(false);
+        self.db = None;
+        if !(local_same && local_seq >= seq) {
+            if db.is_file() {
+                fs::rename(&db, self.config_dir.join(format!("frs.db.previous-{}", chrono::Local::now().format("%Y%m%d_%H%M%S")))).map_err(e)?;
+            }
+            fs::copy(&snap, &db).map_err(e)?;
+            let mut perm = fs::metadata(&db).map_err(e)?.permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            perm.set_readonly(false);
+            let _ = fs::set_permissions(&db, perm);
+        }
+        self.open_layout(Layout::split(sims.clone(), db))?;
+        self.save_config()?;
+        let m = self.mirror_sync()?;
+        let who = self.user.as_ref().map(|u| u.full_name.clone());
+        self.log("records_connected", "system", "", json!({"folders": sims.iter().map(|(i, p)| json!([i, p.to_string_lossy()])).collect::<Vec<_>>(), "from_copy": snap.to_string_lossy(), "events": seq, "mirror_copied": m["copied"], "person": who}))?;
+        self.snapshot(true)?;
+        self.app_state()
+    }
+
+    /// Folders, maintenance programme and default settings of a new records set.
+    fn init_records(&mut self, a: &Value) -> R<()> {
+        let lay = self.layout()?.clone();
+        let dept = lay.dept.clone();
+        fs::create_dir_all(dept.join("00_System").join("signatures")).map_err(|x| format!("Cannot create the records folder: {x}"))?;
+        for sub in catalog::ORG_SUBFOLDERS {
+            fs::create_dir_all(dept.join("01_Organisation").join(sub)).map_err(e)?;
+        }
+        fs::create_dir_all(dept.join("90_Audit_Packs")).map_err(e)?;
+        fs::create_dir_all(dept.join("09_Reports_and_Dossiers")).map_err(e)?;
         let db = self.db()?;
         for sim in catalog::default_sims() {
             let g = |k: &str| sim.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -347,7 +737,7 @@ impl App {
             )
             .map_err(e)?;
             for sub in catalog::SIM_SUBFOLDERS {
-                fs::create_dir_all(root.join(g("id")).join(sub)).map_err(e)?;
+                fs::create_dir_all(lay.sim_dir(&g("id")).join(sub)).map_err(e)?;
             }
             for (n, p) in catalog::default_programme().into_iter().enumerate() {
                 db.execute(
@@ -358,6 +748,10 @@ impl App {
             }
         }
         let start_month = so(a, "programme_start").unwrap_or_else(|| dates::month_key(dates::today()));
+        let rid = {
+            use argon2::password_hash::rand_core::RngCore;
+            format!("{:016x}{:016x}", OsRng.next_u64(), OsRng.next_u64())
+        };
         for (k, v) in [
             ("org_name", "Layang Layang Flying Academy Sdn. Bhd."),
             ("dept_name", "Simulator Department"),
@@ -369,13 +763,18 @@ impl App {
             ("integrity_check_days", "30"),
             ("programme_start", start_month.as_str()),
             ("default_comment", "Satisfied"),
+            ("require_password", "0"),
+            ("records_id", rid.as_str()),
         ] {
             db.execute("INSERT OR REPLACE INTO settings(k,v) VALUES(?1,?2)", params![k, v]).map_err(e)?;
         }
-        fs::write(root.join("README_FOR_AUDITORS.txt"), catalog::AUDITOR_README.replace('\n', "\r\n")).map_err(e)?;
-        self.log("records_folder_created", "system", "", json!({"root": root.to_string_lossy(), "version": VERSION, "programme_start": start_month}))?;
-        self.save_config()?;
-        self.app_state()
+        fs::write(dept.join("README_FOR_AUDITORS.txt"), catalog::AUDITOR_README.replace('\n', "\r\n")).map_err(e)?;
+        if let Some(m) = &lay.mirror {
+            fs::create_dir_all(m.join("00_System")).map_err(e)?;
+            fs::write(m.join("README_FOR_AUDITORS.txt"), catalog::AUDITOR_README.replace('\n', "\r\n")).map_err(e)?;
+        }
+        self.log("records_folder_created", "system", "", json!({"layout": lay.to_json(), "version": VERSION, "programme_start": start_month}))?;
+        Ok(())
     }
 
     fn create_first_admin(&mut self, a: &Value) -> R<Value> {
@@ -386,10 +785,17 @@ impl App {
         }
         let mut args = a.clone();
         args["role"] = json!("manager");
+        if so(a, "username").is_none() {
+            let full = s(a, "full_name")?;
+            let short = so(a, "short_name").unwrap_or_else(|| full.split_whitespace().next().unwrap_or(&full).to_string());
+            let u: String = short.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+            args["username"] = json!(if u.is_empty() { "manager".to_string() } else { u });
+        }
         let id = self.insert_user(&args, false)?;
-        self.log("user_created", "user", &s(a, "username")?, json!({"role": "manager", "first_user": true}))?;
+        let uname = s(&args, "username")?.to_lowercase();
+        self.db()?.execute("INSERT OR REPLACE INTO settings(k,v) VALUES('current_user_id', ?1)", [id.to_string()]).map_err(e)?;
+        self.log("user_created", "user", &uname, json!({"role": "manager", "first_user": true, "full_name": so(a, "full_name"), "staff_id": so(a, "staff_id")}))?;
         self.load_user(id)?;
-        self.log("login", "user", &self.uname(), json!({}))?;
         self.app_state()
     }
 
@@ -402,7 +808,10 @@ impl App {
         if role != "manager" && role != "staff" {
             return Err("Role must be manager or staff".into());
         }
-        let pw = hash_password(&s(a, "password")?)?;
+        let pw = match so(a, "password") {
+            Some(p) => hash_password(&p)?,
+            None => String::new(),
+        };
         let full = s(a, "full_name")?;
         let short = so(a, "short_name").unwrap_or_else(|| full.split_whitespace().last().unwrap_or(&full).to_string());
         self.db()?
@@ -484,7 +893,7 @@ impl App {
     fn esign_verify(&mut self, a: &Value) -> R<Value> {
         let me = self.me()?.clone();
         let hash: String = self.db()?.query_row("SELECT pw_hash FROM users WHERE id=?1", [me.id], |r| r.get(0)).map_err(e)?;
-        if !check_password(&s(a, "password")?, &hash) {
+        if !hash.is_empty() && !check_password(&so(a, "password").unwrap_or_default(), &hash) {
             self.log("esign_failed", "user", &me.username, json!({"purpose": so(a, "purpose")}))?;
             return Err("Password is wrong. Nothing was signed.".into());
         }
@@ -536,7 +945,7 @@ impl App {
 
     fn user_set_signature(&mut self, a: &Value) -> R<Value> {
         let me = self.me()?.clone();
-        let root = self.root()?.to_path_buf();
+        let root = self.dept()?;
         let b64 = s(a, "png_b64")?;
         use base64::Engine;
         let bytes = base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()).map_err(|_| "Signature image is not valid".to_string())?;
@@ -558,7 +967,7 @@ impl App {
         match relp {
             Some(p) => {
                 use base64::Engine;
-                let bytes = fs::read(vault::abs(self.root()?, &p)).map_err(e)?;
+                let bytes = fs::read(self.abs(&p)?).map_err(e)?;
                 Ok(json!({"b64": base64::engine::general_purpose::STANDARD.encode(bytes)}))
             }
             None => Ok(json!({"b64": null})),
@@ -577,6 +986,7 @@ impl App {
             "sims": query(db, "SELECT * FROM sims ORDER BY sort", &[])?,
             "programme": query(db, "SELECT * FROM programme ORDER BY sim_id, sort", &[])?,
             "root": self.root()?.to_string_lossy(),
+            "layout": self.layout()?.to_json(),
             "config_dir": self.config_dir.to_string_lossy(),
             "rtypes": catalog::RTYPES.iter().map(|t| json!({"code": t.code, "form_ref": t.form_ref, "title": t.title, "group": t.group})).collect::<Vec<_>>(),
             "doc_categories": catalog::DOC_CATEGORIES.iter().map(|(c, t)| json!({"code": c, "title": t})).collect::<Vec<_>>(),
@@ -587,7 +997,7 @@ impl App {
         let vals = a.get("values").and_then(|v| v.as_object()).ok_or("Missing values")?.clone();
         const ALLOWED: &[&str] = &[
             "org_name", "dept_name", "ack_name", "ack_title", "checked_title", "idle_lock_minutes", "backup_reminder_days", "integrity_check_days",
-            "default_comment", "programme_start", "backup_dest", "org_address", "org_phone", "org_email", "dossier_people", "dossier_agenda", "dossier_findings",
+            "default_comment", "programme_start", "backup_dest", "qtg_checker_validation", "org_address", "org_phone", "org_email", "dossier_people", "dossier_agenda", "dossier_findings",
         ];
         for (k, v) in &vals {
             if !ALLOWED.contains(&k.as_str()) {
@@ -656,3 +1066,18 @@ impl App {
 
 #[cfg(test)]
 mod tests;
+
+/// Reads the audit-trail position and identity of a database file without changing it.
+pub fn snapshot_info(p: &Path) -> R<Value> {
+    let c = Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX)
+        .map_err(|x| format!("Cannot read {}: {x}", p.display()))?;
+    let seq: i64 = c.query_row("SELECT COALESCE(MAX(seq),0) FROM events", [], |r| r.get(0)).map_err(e)?;
+    let ts: Option<String> = c.query_row("SELECT ts FROM events ORDER BY seq DESC LIMIT 1", [], |r| r.get(0)).optional().map_err(e)?;
+    let rid: Option<String> = c.query_row("SELECT v FROM settings WHERE k='records_id'", [], |r| r.get(0)).optional().map_err(e)?;
+    let chain = audit::verify(&c)?;
+    let person: Option<String> = c
+        .query_row("SELECT full_name FROM users WHERE active=1 ORDER BY role='manager' DESC, id LIMIT 1", [], |r| r.get(0))
+        .optional()
+        .map_err(e)?;
+    Ok(json!({"seq": seq, "last_change": ts, "records_id": rid, "chain_ok": chain["ok"], "person": person}))
+}

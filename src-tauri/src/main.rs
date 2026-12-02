@@ -45,6 +45,18 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![frs_call])
+        // Write the database copy into the Google Drive folders before the window closes.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
+                if let Some(state) = window.try_state::<Shared>() {
+                    let mut app = match state.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    let _ = app.call("flush", &Value::Null);
+                }
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running LLFA FSTD Records System");
 }

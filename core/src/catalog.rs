@@ -25,7 +25,8 @@ pub const RTYPES: &[RType] = &[
     RType { code: "F09", form_ref: "LLFA-SIM-F09", title: "Monthly Log Summary", folder: "02_Monthly_Records/{Y}/{M}", group: "Monthly reports" },
     RType { code: "SUBJ", form_ref: "TRC-SUBJ", title: "TRC Subjective Test", folder: "02_Monthly_Records/{Y}/{M}", group: "Maintenance checks" },
     RType { code: "FLOG", form_ref: "FLIGHTLOGGER", title: "Flight Logger Report", folder: "02_Monthly_Records/{Y}/{M}", group: "Operations" },
-    RType { code: "QTG", form_ref: "LLFA-SIM-F03A", title: "QTG Run (QRT)", folder: "04_QTG/{Y}", group: "QTG" },
+    RType { code: "QTG", form_ref: "LLFA-SIM-F03A", title: "QTG quarterly check", folder: "04_QTG/{Y}", group: "QTG" },
+    RType { code: "MQTG", form_ref: "MQTG", title: "Approved MQTG (reference data and plots)", folder: "04_QTG/MQTG", group: "QTG" },
     RType { code: "AIRAC", form_ref: "AIRAC", title: "AIRAC Navigation Data Update", folder: "06_Navigation_Data_AIRAC/{Y}", group: "Navigation data" },
     RType { code: "CERT", form_ref: "CAAM", title: "Certificate (CoQ / UAC)", folder: "01_Certificates", group: "Certification" },
     RType { code: "TN", form_ref: "LLFA-SIM-TN", title: "Technical Note", folder: "05_Configuration_Control/{Y}", group: "Configuration" },
@@ -111,7 +112,7 @@ pub fn default_programme() -> Vec<(&'static str, &'static str, &'static str, &'s
         ("QTR", "3 Month Check", "LLFA-SIM-F03", "F03", "months", "eom", "2,5,8,11", "3 Month Check", false),
         ("SEMI", "6 Month Check", "LLFA-SIM-F03", "F03", "months", "eom", "5,11", "6 Month Check", false),
         ("SUBJ", "TRC Subjective Test", "TRC-SUBJ", "SUBJ", "months", "eom", "2,5,8,11", "Subjective Test", false),
-        ("QTG", "Quarterly QTG run (QRT)", "LLFA-SIM-F03A", "QTG", "months", "eom", "2,5,8,11", "QTG Run", false),
+        ("QTG", "Quarterly QTG run", "LLFA-SIM-F03A", "QTG", "months", "eom", "2,5,8,11", "QTG Run", false),
         ("AIRAC", "AIRAC navigation data update", "AIRAC", "AIRAC", "airac", "eff+7", "", "AIRAC Update", false),
         ("FLOG", "Flight Logger report filed", "FLIGHTLOGGER", "FLOG", "monthly", "next:5", "", "", true),
         ("F04", "Flight & Discrepancy Log sheets filed", "LLFA-SIM-F04", "F04", "monthly", "next:7", "", "", true),
@@ -140,7 +141,7 @@ LAYOUT
       02_Monthly_Records\YYYY\YYYY-MM\   F01-F09, F08A, subjective tests,
                                  Flight Logger reports for that month
       03_Defects\YYYY\           F08 defect forms, by Defect ID
-      04_QTG\YYYY\               QTG runs (QRT run folder, F03A, manifest)
+      04_QTG\YYYY\               QTG quarterly checks (report, run files, manifest); 04_QTG\MQTG\ approved MQTG
       05_Configuration_Control\  F05 CCS and technical notes
       06_Navigation_Data_AIRAC\  AIRAC update evidence
       07_Manuals_TPM\            simulator-specific manuals

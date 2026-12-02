@@ -8,7 +8,7 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { safe, hm } from './forms.js';
-import { qtgPlan } from './qrtprofile.js';
+import { qtgPlan } from './qtg/profile.js';
 
 const NAVY = rgb(0.075, 0.13, 0.235);
 const BRONZE = rgb(0.6, 0.5, 0.31);

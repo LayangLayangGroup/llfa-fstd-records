@@ -61,7 +61,7 @@ impl App {
             "record_path" => self.record_path(a),
             "record_b64" => self.record_b64(a),
             "file_b64" => self.file_b64(a),
-            "root_path" => Ok(json!({"root": self.root()?.to_string_lossy(), "sim_folders": query(self.db()?, "SELECT id FROM sims", &[])?})),
+            "root_path" => Ok(json!({"root": self.root()?.to_string_lossy(), "layout": self.layout()?.to_json(), "sim_folders": query(self.db()?, "SELECT id FROM sims", &[])?.iter().map(|r| json!({"id": r["id"], "folder": self.sim_dir(r["id"].as_str().unwrap_or("")).map(|p| p.to_string_lossy().to_string()).unwrap_or_default()})).collect::<Vec<_>>()})),
             // checklist and F09 lines
             "tasks_list" => Ok(json!(self.tasks_for(&s(a, "sim")?, &s(a, "month")?)?)),
             "task_candidates" => Ok(json!(self.task_candidates(&s(a, "sim")?, &s(a, "rtype")?, &s(a, "date")?)?)),
@@ -93,6 +93,12 @@ impl App {
             "doc_edit" => self.doc_edit(a),
             "doc_remove" => self.doc_remove(a),
             "doc_import" => self.doc_import(a),
+            "qtg_scan" => self.qtg_scan(a),
+            "file_text" => self.file_text(a),
+            "files_sha" => self.files_sha(a),
+            "mqtg_import" => self.mqtg_import(a),
+            "mqtg_current" => self.mqtg_current(a),
+            "qtg_file_check" => self.qtg_file_check(a),
             "form_master_b64" => self.form_master_b64(a),
             "form_masters_seed" => self.form_masters_seed(a),
             // QTG
@@ -141,14 +147,13 @@ impl App {
     }
 
     fn record_dir(&self, sim: Option<&str>, rtype: &str, date: NaiveDate, period: &str, sub: Option<&str>) -> R<PathBuf> {
-        let root = self.root()?;
         let mut p = match sim {
             Some(sim) => {
                 let t = catalog::rtype(rtype).ok_or_else(|| format!("Unknown record type {rtype}"))?;
                 let folder = t.folder.replace("{Y}", &date.year().to_string()).replace("{M}", &month_folder(period));
-                vault::abs(&root.join(sim), &folder)
+                vault::abs(&self.sim_dir(sim)?, &folder)
             }
-            None => root.join("01_Organisation").join("Other_Documents"),
+            None => self.dept()?.join("01_Organisation").join("Other_Documents"),
         };
         if let Some(sub) = sub {
             p = vault::abs(&p, sub);
@@ -177,10 +182,9 @@ impl App {
 
     /// Copies an external file into the vault as a new sealed record.
     pub fn file_from_path(&self, nr: &NewRec, src: &Path) -> R<i64> {
-        let root = self.root()?.to_path_buf();
         let d = parse(&nr.date)?;
         let dir = match &nr.root_folder {
-            Some(f) => vault::abs(self.root()?, f),
+            Some(f) => self.abs(f)?,
             None => self.record_dir(nr.sim.as_deref(), &nr.rtype, d, &nr.period, nr.subfolder.as_deref())?,
         };
         let id = self.next_record_id()?;
@@ -188,7 +192,7 @@ impl App {
         let dest = vault::unique_name(&dir, &stem, &vault::ext_of(src));
         let (sha, size) = vault::seal_copy(src, &dest)?;
         self.track(&dest);
-        let relp = vault::rel(&root, &dest);
+        let relp = self.rel(&dest)?;
         match self.insert_record(nr, id, &relp, &sha, size) {
             Ok(id) => Ok(id),
             Err(x) => {
@@ -199,10 +203,9 @@ impl App {
     }
 
     pub fn file_from_bytes(&self, nr: &NewRec, bytes: &[u8], ext: &str) -> R<i64> {
-        let root = self.root()?.to_path_buf();
         let d = parse(&nr.date)?;
         let dir = match &nr.root_folder {
-            Some(f) => vault::abs(self.root()?, f),
+            Some(f) => self.abs(f)?,
             None => self.record_dir(nr.sim.as_deref(), &nr.rtype, d, &nr.period, nr.subfolder.as_deref())?,
         };
         let id = self.next_record_id()?;
@@ -210,7 +213,7 @@ impl App {
         let dest = vault::unique_name(&dir, &stem, ext);
         let (sha, size) = vault::seal_bytes(bytes, &dest)?;
         self.track(&dest);
-        let relp = vault::rel(&root, &dest);
+        let relp = self.rel(&dest)?;
         match self.insert_record(nr, id, &relp, &sha, size) {
             Ok(id) => Ok(id),
             Err(x) => {
@@ -497,7 +500,7 @@ impl App {
     fn record_path(&self, a: &Value) -> R<Value> {
         let id = i(a, "id")?;
         let relp: String = self.db()?.query_row("SELECT rel_path FROM records WHERE id=?1", [id], |r| r.get(0)).map_err(|_| "Record not found".to_string())?;
-        let p = vault::abs(self.root()?, &relp);
+        let p = self.abs(&relp)?;
         Ok(json!({"path": p.to_string_lossy(), "folder": p.parent().map(|x| x.to_string_lossy().to_string())}))
     }
 
@@ -507,7 +510,7 @@ impl App {
         if kind == "folder" {
             return Err("This record is a folder".into());
         }
-        let bytes = fs::read(vault::abs(self.root()?, &relp)).map_err(e)?;
+        let bytes = fs::read(self.abs(&relp)?).map_err(e)?;
         Ok(json!({"b64": B64.encode(bytes)}))
     }
 
@@ -946,14 +949,13 @@ impl App {
                 }
             }
         }
-        let root = self.root()?.to_path_buf();
         let date = so(a, "effective").unwrap_or_else(|| ymd(dates::today()));
         let dir = if applies != "ALL" && cat == "CERT" {
-            root.join(&applies).join("01_Certificates")
+            self.sim_dir(&applies)?.join("01_Certificates")
         } else if applies != "ALL" && ["TPM", "MQTG", "MANUAL"].contains(&cat.as_str()) {
-            root.join(&applies).join("07_Manuals_TPM")
+            self.sim_dir(&applies)?.join("07_Manuals_TPM")
         } else {
-            root.join("01_Organisation").join(catalog::doc_folder(&cat))
+            self.dept()?.join("01_Organisation").join(catalog::doc_folder(&cat))
         };
         let supersede = io(a, "supersede_id");
         let replace = io(a, "replace_id");
@@ -981,7 +983,7 @@ impl App {
             let dest = vault::unique_name(&dir, &stem, &vault::ext_of(&src));
             let (sha, size) = vault::seal_copy(&src, &dest)?;
             app.track(&dest);
-            let relp = vault::rel(&root, &dest);
+            let relp = app.rel(&dest)?;
             let nr = NewRec {
                 sim: if applies == "ALL" { None } else { Some(applies.clone()) },
                 rtype: "DOC".into(),
@@ -1202,7 +1204,7 @@ impl App {
         )?;
         match d {
             Some(d) => {
-                let bytes = fs::read(vault::abs(self.root()?, &vstr(&d, "rel_path"))).map_err(e)?;
+                let bytes = fs::read(self.abs(&vstr(&d, "rel_path"))?).map_err(e)?;
                 Ok(json!({"b64": B64.encode(bytes), "issue": d["issue"], "revision": d["revision"], "sha256": d["sha256"]}))
             }
             None => Ok(json!({"b64": null})),
@@ -1306,11 +1308,10 @@ impl App {
         let d = parse(&date)?;
         let src = find_qrt_run(&PathBuf::from(s(a, "folder")?))?;
         let block = so(a, "block").unwrap_or_default();
-        let root = self.root()?.to_path_buf();
         let task_ids = Self::ids(a, "task_ids");
         self.tx(|app| {
             let id = app.next_record_id()?;
-            let base = root.join(&sim).join("04_QTG").join(d.year().to_string());
+            let base = app.sim_dir(&sim)?.join("04_QTG").join(d.year().to_string());
             let mut dest = base.join(format!("{}_{}_{}_R{:06}", date, vault::slug(&block, 12), vault::slug(&vstr(&info, "name"), 60), id));
             if dest.exists() {
                 dest = base.join(format!("{}_R{:06}_b", date, id));
@@ -1324,7 +1325,7 @@ impl App {
             let mpath = dest.join("FRS_MANIFEST_SHA256SUMS.txt");
             let (msha, _) = vault::seal_bytes(manifest.as_bytes(), &mpath)?;
             let total: u64 = files.iter().map(|f| f.2).sum();
-            let relp = vault::rel(&root, &dest);
+            let relp = app.rel(&dest)?;
             let nr = NewRec {
                 sim: Some(sim.clone()),
                 rtype: "QTG".into(),
@@ -1350,6 +1351,209 @@ impl App {
             app.db()?.execute("INSERT INTO record_files(record_id,rel_path,sha256,size) VALUES(?1,?2,?3,?4)", params![id, format!("{relp}/FRS_MANIFEST_SHA256SUMS.txt"), msha, manifest.len() as i64]).map_err(e)?;
             let done = app.complete_tasks(&sim, &task_ids, Some(id), &date, a.get("f09"))?;
             Ok(json!({"record_id": id, "files": files.len() + 1, "tasks_done": done}))
+        })
+    }
+
+    /// Lists the files of a NyaPlane folder that matter for a QTG check (data, reports, test definitions).
+    fn qtg_scan(&self, a: &Value) -> R<Value> {
+        let root = PathBuf::from(s(a, "folder")?);
+        if !root.is_dir() {
+            return Err(format!("Folder not found: {}", root.display()));
+        }
+        const SKIP: &[&str] = &["fms", "afcs", "nyaplug", "pictures", "plot pdf", "about nyaplane", "fast result analysis", "patch", "aqtg validation", "aqtg plot ref", "aqtg nyaplot ref", "force qtg results", "plot texts", "simulink nyaplane c172"];
+        let mut files = vec![];
+        let it = walkdir::WalkDir::new(&root).max_depth(8).into_iter().filter_entry(|en| {
+            !(en.file_type().is_dir() && en.depth() > 0 && SKIP.contains(&en.file_name().to_string_lossy().to_lowercase().as_str()))
+        });
+        for en in it.flatten() {
+            if !en.file_type().is_file() {
+                continue;
+            }
+            let name = en.file_name().to_string_lossy().to_string();
+            let low = name.to_lowercase();
+            if low.contains("passw") || !(low.ends_with(".txt") || low.ends_with(".pdf") || low.ends_with(".csv")) {
+                continue;
+            }
+            let md = en.metadata().map_err(e)?;
+            let mtime = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0);
+            let rel = en.path().strip_prefix(&root).unwrap_or(en.path()).to_string_lossy().replace('\\', "/");
+            files.push(json!({"rel": rel, "path": en.path().to_string_lossy(), "size": md.len(), "mtime": mtime}));
+            if files.len() > 20000 {
+                return Err("This folder holds too many files. Choose the NyaPlane run folder itself.".into());
+            }
+        }
+        Ok(json!({"root": root.to_string_lossy(), "name": root.file_name().map(|x| x.to_string_lossy().to_string()), "files": files}))
+    }
+
+    fn file_text(&self, a: &Value) -> R<Value> {
+        let p = PathBuf::from(s(a, "path")?);
+        let md = fs::metadata(&p).map_err(|x| format!("Cannot read {}: {x}", p.display()))?;
+        if md.len() > 120 * 1024 * 1024 {
+            return Err(format!("{} is larger than 120 MB", p.display()));
+        }
+        let bytes = fs::read(&p).map_err(e)?;
+        Ok(json!(String::from_utf8_lossy(&bytes)))
+    }
+
+    fn files_sha(&self, a: &Value) -> R<Value> {
+        let list = a.get("paths").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        let mut out = vec![];
+        for p in list {
+            let p = PathBuf::from(p.as_str().unwrap_or(""));
+            match vault::sha256_file(&p) {
+                Ok((sha, size)) => out.push(json!({"path": p.to_string_lossy(), "sha256": sha, "size": size})),
+                Err(x) => out.push(json!({"path": p.to_string_lossy(), "error": x})),
+            }
+        }
+        Ok(json!(out))
+    }
+
+    /// Copies chosen source files (and generated files) into one sealed record folder.
+    fn seal_items(dest: &Path, a: &Value) -> R<Vec<(String, String, u64)>> {
+        let mut out = vec![];
+        for it in a.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
+            let src = PathBuf::from(s(&it, "src")?);
+            let rel = s(&it, "as")?.replace('\\', "/");
+            if rel.contains("..") || rel.starts_with('/') {
+                return Err(format!("Bad file name {rel}"));
+            }
+            let target = vault::abs(dest, &rel);
+            let (sha, size) = vault::seal_copy(&src, &target)?;
+            out.push((rel, sha, size));
+        }
+        for it in a.get("generated").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
+            let rel = s(&it, "as")?.replace('\\', "/");
+            if rel.contains("..") || rel.starts_with('/') {
+                return Err(format!("Bad file name {rel}"));
+            }
+            let bytes = match so(&it, "b64") {
+                Some(b) => B64.decode(b.as_bytes()).map_err(e)?,
+                None => s(&it, "text")?.into_bytes(),
+            };
+            let (sha, size) = vault::seal_bytes(&bytes, &vault::abs(dest, &rel))?;
+            out.push((rel, sha, size));
+        }
+        if out.is_empty() {
+            return Err("No files to file".into());
+        }
+        Ok(out)
+    }
+
+    fn insert_folder_record(&self, nr: &NewRec, id: i64, dest: &Path, files: &[(String, String, u64)]) -> R<()> {
+        let mut manifest = String::from("# FRS manifest - SHA-256 of every file in this folder\r\n");
+        for (p, sha, _) in files {
+            manifest += &format!("{sha}  {p}\r\n");
+        }
+        let mpath = dest.join("FRS_MANIFEST_SHA256SUMS.txt");
+        let (msha, _) = vault::seal_bytes(manifest.as_bytes(), &mpath)?;
+        let total: u64 = files.iter().map(|f| f.2).sum();
+        let relp = self.rel(dest)?;
+        self.insert_record(nr, id, &relp, &msha, total)?;
+        for (p, sha, size) in files {
+            self.db()?.execute("INSERT INTO record_files(record_id,rel_path,sha256,size) VALUES(?1,?2,?3,?4)", params![id, format!("{relp}/{p}"), sha, *size as i64]).map_err(e)?;
+        }
+        self.db()?.execute("INSERT INTO record_files(record_id,rel_path,sha256,size) VALUES(?1,?2,?3,?4)", params![id, format!("{relp}/FRS_MANIFEST_SHA256SUMS.txt"), msha, manifest.len() as i64]).map_err(e)?;
+        Ok(())
+    }
+
+    /// Files the approved MQTG (reference data, MQTG plots, test definitions) of a simulator once.
+    fn mqtg_import(&mut self, a: &Value) -> R<Value> {
+        let sim = s(a, "sim")?;
+        self.sim_exists(&sim)?;
+        let label = s(a, "label")?;
+        let date = so(a, "date").unwrap_or_else(|| ymd(dates::today()));
+        let d = parse(&date)?;
+        let prev = query_one(self.db()?, "SELECT id FROM records WHERE sim_id=?1 AND rtype='MQTG' AND status='official' ORDER BY id DESC LIMIT 1", &[&sim])?;
+        self.tx(|app| {
+            let id = app.next_record_id()?;
+            let dest = app.sim_dir(&sim)?.join("04_QTG").join("MQTG").join(format!("{}_{}_R{:06}", date, vault::slug(&label, 30), id));
+            app.track(&dest);
+            let files = Self::seal_items(&dest, a)?;
+            let nr = NewRec {
+                sim: Some(sim.clone()),
+                rtype: "MQTG".into(),
+                form_ref: "MQTG".into(),
+                title: format!("Approved MQTG {label}"),
+                date: date.clone(),
+                period: month_key(d),
+                kind: "folder",
+                status: "official",
+                signed_of: None,
+                supersedes: prev.as_ref().and_then(|p| p["id"].as_i64()),
+                linked_entity: Some("mqtg".into()),
+                linked_id: Some(label.clone()),
+                notes: Some(serde_json::to_string(&a.get("info").cloned().unwrap_or(json!({}))).unwrap()),
+                orig_name: so(a, "source"),
+                subfolder: None,
+                root_folder: None,
+            };
+            app.insert_folder_record(&nr, id, &dest, &files)?;
+            if let Some(p) = prev.as_ref().and_then(|p| p["id"].as_i64()) {
+                app.db()?.execute("UPDATE records SET status='superseded', superseded_by=?1 WHERE id=?2", params![id, p]).map_err(e)?;
+            }
+            app.log("mqtg_filed", "record", &id.to_string(), json!({"sim": sim, "label": label, "files": files.len(), "source": so(a, "source")}))?;
+            Ok(json!({"record_id": id, "files": files.len() + 1}))
+        })
+    }
+
+    fn mqtg_current(&self, a: &Value) -> R<Value> {
+        let sim = s(a, "sim")?;
+        let Some(r) = query_one(self.db()?, "SELECT * FROM records WHERE sim_id=?1 AND rtype='MQTG' AND status='official' ORDER BY id DESC LIMIT 1", &[&sim])? else {
+            return Ok(Value::Null);
+        };
+        let folder = self.abs(&vstr(&r, "rel_path"))?;
+        let rid = r["id"].as_i64().unwrap_or(0);
+        let files = query(self.db()?, "SELECT rel_path, sha256, size FROM record_files WHERE record_id=?1", &[&rid])?;
+        let base = vstr(&r, "rel_path");
+        let files: Vec<Value> = files
+            .iter()
+            .map(|f| {
+                let rp = vstr(f, "rel_path");
+                let inner = rp.strip_prefix(&format!("{base}/")).unwrap_or(&rp).to_string();
+                json!({"rel": inner, "path": vault::abs(&folder, &inner).to_string_lossy(), "sha256": f["sha256"], "size": f["size"]})
+            })
+            .collect();
+        Ok(json!({"record": r, "folder": folder.to_string_lossy(), "files": files}))
+    }
+
+    /// Files a quarterly QTG check: the run files for the quarter's tests, the generated report and results.
+    fn qtg_file_check(&mut self, a: &Value) -> R<Value> {
+        let sim = s(a, "sim")?;
+        self.sim_exists(&sim)?;
+        let date = s(a, "date")?;
+        let d = parse(&date)?;
+        if d > dates::today() {
+            return Err("The date cannot be in the future".into());
+        }
+        let block = s(a, "block")?;
+        let task_ids = Self::ids(a, "task_ids");
+        self.tx(|app| {
+            let id = app.next_record_id()?;
+            let base = app.sim_dir(&sim)?.join("04_QTG").join(d.year().to_string());
+            let dest = base.join(format!("{}_{}_QTG_check_R{:06}", date, vault::slug(&block, 12), id));
+            app.track(&dest);
+            let files = Self::seal_items(&dest, a)?;
+            let nr = NewRec {
+                sim: Some(sim.clone()),
+                rtype: "QTG".into(),
+                form_ref: "LLFA-SIM-F03A".into(),
+                title: so(a, "title").unwrap_or_else(|| format!("QTG {block} check")),
+                date: date.clone(),
+                period: month_key(d),
+                kind: "folder",
+                status: "official",
+                signed_of: None,
+                supersedes: None,
+                linked_entity: Some("qtg".into()),
+                linked_id: Some(block.clone()),
+                notes: Some(serde_json::to_string(&a.get("summary").cloned().unwrap_or(json!({}))).unwrap()),
+                orig_name: so(a, "source"),
+                subfolder: None,
+                root_folder: None,
+            };
+            app.insert_folder_record(&nr, id, &dest, &files)?;
+            let done = app.complete_tasks(&sim, &task_ids, Some(id), &date, a.get("f09"))?;
+            Ok(json!({"record_id": id, "files": files.len() + 1, "tasks_done": done, "folder": dest.to_string_lossy()}))
         })
     }
 
@@ -1483,7 +1687,8 @@ impl App {
 
     // ================= integrity =================
     pub fn integrity_check(&mut self) -> R<Value> {
-        let root = self.root()?.to_path_buf();
+        let lay = self.layout()?.clone();
+        let mirror = self.mirror_sync().ok();
         let db = self.db()?;
         let chain = crate::audit::verify(db)?;
         // fingerprints as written in the audit trail when each record was filed
@@ -1510,7 +1715,7 @@ impl App {
                     let fp = vstr(&f, "rel_path");
                     registered.insert(fp.clone());
                     checked += 1;
-                    let p = vault::abs(&root, &fp);
+                    let p = lay.abs(&fp);
                     match vault::sha256_file(&p) {
                         Ok((sha, _)) if sha == vstr(&f, "sha256") => {}
                         Ok(_) => problems.push(json!({"record": id, "file": fp, "problem": "File content changed"})),
@@ -1519,7 +1724,7 @@ impl App {
                 }
             } else {
                 checked += 1;
-                let p = vault::abs(&root, &relp);
+                let p = lay.abs(&relp);
                 match vault::sha256_file(&p) {
                     Ok((sha, _)) if sha == vstr(&r, "sha256") => {}
                     Ok(_) => problems.push(json!({"record": id, "file": relp, "problem": "File content changed"})),
@@ -1532,11 +1737,17 @@ impl App {
         }
         // files that were put in the folders by hand (not filed through FRS)
         let mut unregistered = vec![];
-        for en in walkdir::WalkDir::new(&root).into_iter().flatten() {
+        let skip_sims: Vec<PathBuf> = lay.sims.iter().map(|(id, b)| b.join(id)).collect();
+        for w in lay.walk_roots() {
+        let is_dept = w == lay.dept;
+        for en in walkdir::WalkDir::new(&w).into_iter().flatten() {
             if !en.file_type().is_file() {
                 continue;
             }
-            let relp = vault::rel(&root, en.path());
+            if is_dept && skip_sims.iter().any(|sd| en.path().starts_with(sd)) {
+                continue;
+            }
+            let Ok(relp) = lay.rel(en.path()) else { continue };
             if relp.starts_with("00_System/") || relp.starts_with("90_Audit_Packs/") || relp == "README_FOR_AUDITORS.txt" || relp.ends_with("desktop.ini") || relp.ends_with("Thumbs.db") {
                 continue;
             }
@@ -1544,8 +1755,14 @@ impl App {
                 unregistered.push(relp);
             }
         }
+        }
+        if let Some(m) = &mirror {
+            for d in m["different"].as_array().cloned().unwrap_or_default() {
+                problems.push(json!({"record": null, "file": d, "problem": "The copy in the second Department folder is different"}));
+            }
+        }
         let ok = problems.is_empty() && chain["ok"].as_bool() == Some(true);
-        let summary = json!({"ok": ok, "files_checked": checked, "problems": problems, "chain": chain, "unregistered": unregistered});
+        let summary = json!({"ok": ok, "files_checked": checked, "problems": problems, "chain": chain, "unregistered": unregistered, "mirror": mirror});
         let ts = dates::now_ts();
         db.execute(
             "INSERT INTO integrity_runs(ts, ok, summary, by_user) VALUES(?1,?2,?3,?4)",
@@ -1571,9 +1788,9 @@ impl App {
     // ================= backup =================
     fn backup_run(&mut self, a: &Value) -> R<Value> {
         let dest_base = PathBuf::from(s(a, "dest")?);
-        let root = self.root()?.to_path_buf();
-        if dest_base.starts_with(&root) {
-            return Err("Choose a backup location outside the records folder (for example a USB drive or OneDrive)".into());
+        let lay = self.layout()?.clone();
+        if lay.contains(&dest_base) {
+            return Err("Choose a backup location outside the records folders (for example a USB drive)".into());
         }
         fs::create_dir_all(&dest_base).map_err(|x| format!("Cannot use {}: {x}", dest_base.display()))?;
         let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
@@ -1583,12 +1800,18 @@ impl App {
         let mut manifest = String::new();
         let mut files = 0i64;
         let mut bytes = 0i64;
-        for en in walkdir::WalkDir::new(&root).sort_by_file_name().into_iter().flatten() {
+        let skip_sims: Vec<PathBuf> = lay.sims.iter().map(|(id, b)| b.join(id)).collect();
+        for w in lay.walk_roots() {
+        let is_dept = w == lay.dept;
+        for en in walkdir::WalkDir::new(&w).sort_by_file_name().into_iter().flatten() {
             if !en.file_type().is_file() {
                 continue;
             }
-            let relp = vault::rel(&root, en.path());
-            if relp.starts_with("00_System/frs.db") {
+            if is_dept && skip_sims.iter().any(|sd| en.path().starts_with(sd)) {
+                continue;
+            }
+            let Ok(relp) = lay.rel(en.path()) else { continue };
+            if relp.starts_with("00_System/frs.db") || relp.starts_with("00_System/frs_snapshot") {
                 continue;
             }
             let target = vault::abs(&dest, &relp);
@@ -1596,6 +1819,7 @@ impl App {
             manifest += &format!("{sha}  {relp}\r\n");
             files += 1;
             bytes += size as i64;
+        }
         }
         let dbdest = dest.join("00_System").join("frs.db");
         fs::create_dir_all(dbdest.parent().unwrap()).map_err(e)?;
@@ -1609,7 +1833,7 @@ impl App {
         files += 1;
         bytes += dsize as i64;
         let (seq, head) = crate::audit::head(self.db()?)?;
-        let header = format!("# LLFA FSTD Records System backup {stamp}\r\n# Records folder: {}\r\n# Audit trail head: event #{seq} {head}\r\n# Files: {files}\r\n", root.display());
+        let header = format!("# LLFA FSTD Records System backup {stamp}\r\n# Records folder: {}\r\n# Audit trail head: event #{seq} {head}\r\n# Files: {files}\r\n", lay.dept.display());
         vault::seal_bytes(format!("{header}{manifest}").as_bytes(), &dest.join("BACKUP_MANIFEST_SHA256SUMS.txt"))?;
         self.db()?.execute("INSERT INTO backups(ts,dest,files,bytes,ok,by_user) VALUES(?1,?2,?3,?4,1,?5)", params![dates::now_ts(), dest.to_string_lossy(), files, bytes, self.uname()]).map_err(e)?;
         self.db()?.execute("INSERT OR REPLACE INTO settings(k,v) VALUES('backup_dest', ?1)", [dest_base.to_string_lossy()]).map_err(e)?;
@@ -1660,7 +1884,8 @@ impl App {
         let (sims, from, to) = self.pack_scope(a)?;
         let prep = self.audit_pack_prepare(a)?;
         let integ = self.integrity_check()?;
-        let root = self.root()?.to_path_buf();
+        let lay = self.layout()?.clone();
+        let root = lay.dept.clone();
         let label = format!("{}_{}_to_{}", if sims.len() > 1 { "ALL".to_string() } else { vault::slug(&sims[0], 30) }, from, to);
         let dest = root.join("90_Audit_Packs").join(format!("{}_{}", chrono::Local::now().format("%Y%m%d_%H%M"), label));
         if dest.exists() {
@@ -1669,7 +1894,7 @@ impl App {
         fs::create_dir_all(&dest).map_err(e)?;
         let mut sums = String::new();
         let mut copy = |relp: &str| -> R<()> {
-            let src = vault::abs(&root, relp);
+            let src = lay.abs(relp);
             let target = vault::abs(&dest, relp);
             if src.is_dir() {
                 for (p, sha, _) in vault::seal_copy_dir(&src, &target)? {

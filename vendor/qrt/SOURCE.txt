@@ -1,5 +1,0 @@
-146f8ed1089e30a150321a28d7f607e91b09c722 Tue Nov 24 17:25:30 2026 +0800
-Built from qtg-review-tool/qrt with scripts/build.py; file is unchanged.
-77b111da94740954485816548142ace588db0cffa46788c9e65a3879d427307c  dist/index.html
-LLFA_profile.json: QRT profile (schema qrt-profile/1) exported from QRT, Desktop\LLFA works\QTG Review Tool, SHA-256 68495a2634741fcb8049f3ad3d723b899aae3dcd3e37a00a89b7e68b63070d77.
-FRS loads it into QRT's storage (qrt.profile) when QRT inside FRS has no LLFA profile yet.

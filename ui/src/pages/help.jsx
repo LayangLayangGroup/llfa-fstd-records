@@ -27,10 +27,27 @@ export default function Help() {
       </ol>
 
       <h2>Each quarter</h2>
-      <p>The <b>QTG</b> tab lists the tests planned for Q1–Q4 of the qualification year (Q1 Jun–Aug, Q2 Sep–Nov, Q3 Dec–Feb, Q4 Mar–May). Run the quarter's tests in QRT, archive the run, then press <b>File Qn run</b>. Each test shows its result.</p>
+      <p>The <b>QTG</b> tab lists the tests planned for Q1–Q4 of the qualification year (Q1 Jun–Aug, Q2 Sep–Nov, Q3 Dec–Feb, Q4 Mar–May).</p>
+      <ol>
+        <li><b>Once:</b> QTG → <b>Approved MQTG</b> → <b>File the approved MQTG…</b> and choose the qualified MQTG folder (reference data and MQTG plots). FRS only accepts it if every reference file matches the approved fingerprints.</li>
+        <li>Run the quarter's tests in NyaPlane and copy the NyaPlane folder (QTG Data and QTG Plots) from the simulator PC to the laptop.</li>
+        <li>QTG → <b>Check & file Qn…</b> (or <b>Check a QTG run…</b>) → choose that folder → choose the quarter → <b>Check</b>.</li>
+        <li>Each test shows PASS / FAIL / REVIEW / INVALID. Give a decision and reason for any REVIEW; re-run any INVALID test; raise an F08 for any FAIL.</li>
+        <li><b>Preview report</b>, then <b>Generate report and file</b>. FRS files the LLFA-SIM-F03A results summary and check record (PDF), the results, and the data and NyaPlane report of each test, and ticks the quarter's checklist item. Print the PDF for signature and file the signed scan on the item.</li>
+      </ol>
 
       <h2>Once a year</h2>
       <p><b>Annual report & dossier</b> builds the year's FSTD report and the CAAM evaluation dossier from the records.</p>
+
+      <h2>Where the records are kept</h2>
+      <p>TRC5000 records are in a folder in the TRC5000 Gmail's Google Drive, TRC4000 records in the TRC4000 Gmail's Google Drive. The document library, reports and a copy of the database are in the <b>Department</b> folder of both. The live database stays on this computer; FRS writes its copy to both Drives after every change and when it closes. Keep Google Drive for desktop running and signed in to both accounts. Settings → <b>Records folders & system</b> shows the folders.</p>
+
+      <h2>Handing over to a new person</h2>
+      <ol>
+        <li>Outgoing person: Settings → <b>Person & handover</b> → enter the new person → <b>Hand over</b>. Everything done before keeps the outgoing person's name.</li>
+        <li>New person on another computer: install Google Drive for desktop and sign in to both simulator Gmail accounts, install FRS, choose <b>Connect existing records</b> and pick the two folders. Everything is there; carry on.</li>
+        <li>Do not run FRS on two computers at the same time: the newer database copy wins when connecting.</li>
+      </ol>
 
       <h2>When a signatory or form changes</h2>
       <p>Settings → <b>Forms & signatures</b> → <b>Replace…</b>. The old signed form stays on file as superseded; forms issued before keep their original signatures.</p>
@@ -46,11 +63,11 @@ export default function Help() {
       </ul>
 
       <h2>Before using FRS for credited records</h2>
-      <p>Treat this like QRT: validate FRS against the department's own procedure and record it in a technical note (for example LLFA-SIM-TN-06), add FRS to the FSTD Manual / Quality Manual as the records system, and keep the wet-signed forms as the official copies until CAAM has accepted it.</p>
+      <p>Validate FRS (including the QTG checker) against the department's own procedure and record it in a technical note (for example LLFA-SIM-TN-06), add FRS to the FSTD Manual / Quality Manual as the records system, and keep the wet-signed forms as the official copies until CAAM has accepted it.</p>
 
       <h2>Regulatory basis</h2>
       <p class="small">CAD 1003 ISS01/REV02 (FSTD) - 2.2 configuration control, 2.3 defects and changes, 2.8 records · CAD 1011 · CAAR 2016 (5-year retention) · CS-FSTD(A) Issue 2 · ICAO Doc 9625.</p>
-      <p class="small faint">LLFA FSTD Records System v{version} · runs only on this PC; makes no network connections.</p>
+      <p class="small faint">LLFA FSTD Records System v{version} · makes no network connections itself; Google Drive for desktop uploads the folders.</p>
     </div>
   );
 }

@@ -7,7 +7,7 @@ import { FORM_MASTERS, openRecord } from '../formsui.jsx';
 function Org({ data, reload }) {
   const { toast, isManager } = useApp();
   const [v, setV] = useState({ ...data.settings });
-  const keys = [['org_name', 'Organisation'], ['dept_name', 'Department'], ['ack_name', 'Acknowledged / reviewed by (name on forms)'], ['ack_title', 'Their title'], ['default_comment', 'Default F09 comment'], ['idle_lock_minutes', 'Lock after idle (minutes)'], ['backup_reminder_days', 'Remind to back up after (days)'], ['integrity_check_days', 'Remind to run integrity check after (days)'], ['programme_start', 'Checklist starts from (YYYY-MM)'], ['org_address', 'Address (dossier)'], ['org_phone', 'Phone (dossier)'], ['org_email', 'Email (dossier)']];
+  const keys = [['org_name', 'Organisation'], ['dept_name', 'Department'], ['ack_name', 'Acknowledged / reviewed by (name on forms)'], ['ack_title', 'Their title'], ['checked_title', 'Your title on forms (Checked by)'], ['qtg_checker_validation', 'QTG checker validated under (e.g. LLFA-SIM-TN-05, date)'], ['default_comment', 'Default F09 comment'], ['backup_reminder_days', 'Remind to back up after (days)'], ['integrity_check_days', 'Remind to run integrity check after (days)'], ['programme_start', 'Checklist starts from (YYYY-MM)'], ['org_address', 'Address (dossier)'], ['org_phone', 'Phone (dossier)'], ['org_email', 'Email (dossier)']];
   return (
     <div class="sheet pad">
       <div class="form">
@@ -66,74 +66,66 @@ function Programme({ data, reload }) {
   );
 }
 
-function Users() {
-  const { toast, isManager, user } = useApp();
+function Person() {
+  const { toast, user, onState, isManager } = useApp();
   const { data, reload } = useData('users_list', {});
-  const [edit, setEdit] = useState(null);
-  const [pw, setPw] = useState(null);
+  const [f, setF] = useState({ full_name: '', short_name: '', staff_id: '', position: 'Simulator Manager', keep_previous: false });
   const [err, setErr] = useState('');
-  if (!isManager) return <p class="muted">Only the Simulator Manager manages user accounts.</p>;
-  return (
-    <div>
-      <div class="row" style={{ marginBottom: 10 }}><span class="grow muted">People are deactivated, never deleted, so their name stays on the records they filed.</span><button class="btn primary" onClick={() => { setErr(''); setEdit({ role: 'staff', active: 1, isNew: true }); }}>Add user</button></div>
-      <div class="tablewrap"><table class="log"><thead><tr><th>Name</th><th>User name</th><th>Staff ID</th><th>Position</th><th>Role</th><th>Signature image</th><th>Status</th><th /></tr></thead><tbody>
-        {(data || []).map((u) => <tr><td>{u.full_name}</td><td class="small">{u.username}</td><td class="small">{u.staff_id}</td><td class="small">{u.position}</td><td>{u.role === 'manager' ? 'Simulator Manager' : 'Staff'}</td><td>{u.has_signature ? 'Yes' : <span class="muted small">No</span>}</td><td>{u.active ? <Pill kind="go">Active</Pill> : <Pill>Deactivated</Pill>}{u.must_change ? <div class="small muted">Must set own password</div> : ''}</td>
-          <td class="right nowrap"><button class="btn ghost sm" onClick={() => { setErr(''); setEdit({ ...u }); }}>Change</button><button class="btn ghost sm" onClick={() => setPw({ id: u.id, name: u.full_name, password: '' })}>Reset password</button></td></tr>)}
-      </tbody></table></div>
-      {edit && (
-        <Modal title={edit.isNew ? 'Add user' : `Change ${edit.full_name}`} onClose={() => setEdit(null)} footer={[<button class="btn" onClick={() => setEdit(null)}>Cancel</button>, <button class="btn primary" onClick={async () => {
-          try { if (edit.isNew) await call('user_create', edit); else await call('user_update', { ...edit, active: !!edit.active }); toast('User saved'); setEdit(null); reload(); } catch (e) { setErr(e.message); }
-        }}>Save</button>]}>
-          <Err msg={err} />
-          <div class="form">
-            <Field label="Full name" full><Input value={edit.full_name} onInput={(v) => setEdit({ ...edit, full_name: v })} /></Field>
-            <Field label="Name on forms"><Input value={edit.short_name} onInput={(v) => setEdit({ ...edit, short_name: v })} /></Field>
-            <Field label="Staff ID"><Input value={edit.staff_id} onInput={(v) => setEdit({ ...edit, staff_id: v })} /></Field>
-            <Field label="Position"><Input value={edit.position} onInput={(v) => setEdit({ ...edit, position: v })} /></Field>
-            <Field label="Role"><Select value={edit.role} onChange={(v) => setEdit({ ...edit, role: v })} options={[['staff', 'Staff'], ['manager', 'Simulator Manager']]} /></Field>
-            {edit.isNew && <><Field label="User name"><Input value={edit.username} onInput={(v) => setEdit({ ...edit, username: v })} /></Field><Field label="First password" hint="They must change it at first sign-in"><input class="i" type="password" value={edit.password || ''} onInput={(e) => setEdit({ ...edit, password: e.currentTarget.value })} /></Field></>}
-            {!edit.isNew && edit.id !== user.id && <Field label="Active" check><input type="checkbox" checked={!!edit.active} onChange={(e) => setEdit({ ...edit, active: e.currentTarget.checked })} /></Field>}
-          </div>
-        </Modal>
-      )}
-      {pw && (
-        <Modal title={`Reset password for ${pw.name}`} onClose={() => setPw(null)} footer={[<button class="btn" onClick={() => setPw(null)}>Cancel</button>, <button class="btn primary" onClick={async () => { try { await call('user_reset_password', pw); toast('Password reset; they must change it at next sign-in'); setPw(null); reload(); } catch (e) { toast(e.message, true); } }}>Reset</button>]}>
-          <Field label="Temporary password" hint="At least 8 characters"><input class="i" type="password" value={pw.password} onInput={(e) => setPw({ ...pw, password: e.currentTarget.value })} /></Field>
-        </Modal>
-      )}
-    </div>
-  );
-}
-
-function Me() {
-  const { toast, user, onState } = useApp();
-  const [f, setF] = useState({ old: '', new: '', new2: '' });
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (v) => setF({ ...f, [k]: v });
   return (
     <div class="split">
       <div class="sheet pad">
-        <h3 style={{ marginTop: 0 }}>Change password</h3>
-        <div class="form">
-          <Field label="Current password" full><input class="i" type="password" value={f.old} onInput={(e) => setF({ ...f, old: e.currentTarget.value })} /></Field>
-          <Field label="New password"><input class="i" type="password" value={f.new} onInput={(e) => setF({ ...f, new: e.currentTarget.value })} /></Field>
-          <Field label="Repeat"><input class="i" type="password" value={f.new2} onInput={(e) => setF({ ...f, new2: e.currentTarget.value })} /></Field>
-        </div>
-        <button class="btn primary" style={{ marginTop: 12 }} onClick={async () => { try { if (f.new !== f.new2) throw new Error('The two new passwords are different'); onState(await call('change_password', { old: f.old, new: f.new })); toast('Password changed'); setF({ old: '', new: '', new2: '' }); } catch (e) { toast(e.message, true); } }}>Change password</button>
+        <h3 style={{ marginTop: 0 }}>Running the department now</h3>
+        <dl class="kv"><dt>Name</dt><dd>{user.full_name}</dd><dt>Name on forms</dt><dd>{user.short_name}</dd><dt>Staff ID</dt><dd>{user.staff_id || '-'}</dd><dt>Position</dt><dd>{user.position || '-'}</dd></dl>
+        <h3>Everyone who has kept these records</h3>
+        <div class="tablewrap"><table class="log"><thead><tr><th>Name</th><th>Staff ID</th><th>Position</th><th>Since</th><th /></tr></thead><tbody>
+          {(data || []).map((u) => <tr><td>{u.full_name}</td><td class="small">{u.staff_id}</td><td class="small">{u.position}</td><td class="small">{dmy(u.created_at?.slice(0, 10))}</td><td>{u.active ? <Pill kind="go">Current</Pill> : <Pill>Handed over</Pill>}</td></tr>)}
+        </tbody></table></div>
+        <p class="small muted">Names are never removed, so every record keeps the name of the person who filed it.</p>
       </div>
+      {isManager && <div class="sheet pad">
+        <h3 style={{ marginTop: 0 }}>Hand over to a new person</h3>
+        <p class="small muted">Use this when someone takes over the Simulator Department. From then on, new entries and forms carry the new person's name. Nothing that was done before changes.</p>
+        <Err msg={err} />
+        <div class="form">
+          <Field label="Full name" full><Input value={f.full_name} onInput={set('full_name')} /></Field>
+          <Field label="Name on forms"><Input value={f.short_name} onInput={set('short_name')} /></Field>
+          <Field label="Staff ID"><Input value={f.staff_id} onInput={set('staff_id')} /></Field>
+          <Field label="Position" full><Input value={f.position} onInput={set('position')} /></Field>
+          <Field label={`Keep ${user.short_name} as an active name (for example, still helping)`} check full><input type="checkbox" checked={f.keep_previous} onChange={(e) => set('keep_previous')(e.currentTarget.checked)} /></Field>
+        </div>
+        <button class="btn primary" style={{ marginTop: 12 }} disabled={busy || !f.full_name} onClick={async () => {
+          if (!confirm(`Hand the Simulator Department records over to ${f.full_name}?`)) return;
+          setBusy(true); setErr('');
+          try { const s = await call('handover', f); toast(`Handed over to ${f.full_name}`); onState(s); reload(); } catch (e) { setErr(e.message); }
+          setBusy(false);
+        }}>Hand over</button>
+      </div>}
     </div>
   );
 }
 
 function System({ data }) {
-  const { toast, version } = useApp();
+  const { toast, version, snapshot_error } = useApp();
   const [auto, setAuto] = useState(null);
+  const [busy, setBusy] = useState(false);
   useEffect(() => { autostart().then(setAuto).catch(() => {}); }, []);
+  const L = data.layout || {};
   return (
     <div class="sheet pad">
       <dl class="kv">
-        <dt>Records folder</dt><dd>{data.root} <button class="btn ghost sm" onClick={() => openPath(data.root)}>Open</button></dd>
+        {L.mode === 'split' ? <>
+          {L.sims.map((s) => <><dt>{s.id}</dt><dd>{s.folder} <button class="btn ghost sm" onClick={() => openPath(s.folder)}>Open</button></dd></>)}
+          <dt>Department (library, reports)</dt><dd>{L.dept} <button class="btn ghost sm" onClick={() => openPath(L.dept)}>Open</button></dd>
+          {L.mirror && <><dt>Second copy</dt><dd>{L.mirror}</dd></>}
+          <dt>Database</dt><dd>Kept on this computer ({L.db}). A copy is written to both Department folders after every change and when FRS closes.</dd>
+        </> : <><dt>Records folder</dt><dd>{data.root} <button class="btn ghost sm" onClick={() => openPath(data.root)}>Open</button></dd></>}
         <dt>Version</dt><dd>FRS v{version}</dd>
-        <dt>Network</dt><dd>FRS makes no network connections. Records stay on this PC and your backups.</dd>
+        <dt>Network</dt><dd>FRS itself makes no network connections. Google Drive for desktop uploads the folders to each simulator's Google account.</dd>
       </dl>
+      {snapshot_error && <div class="errbox" style={{ marginTop: 10 }}>{snapshot_error}</div>}
+      {L.mode === 'split' && <button class="btn" style={{ marginTop: 12 }} disabled={busy} onClick={async () => { setBusy(true); try { const r = await call('mirror_sync'); toast(`Google Drive copies up to date${r.copied ? ` (${r.copied} file(s) copied to the second Department folder)` : ''}${r.different?.length ? `. ${r.different.length} file(s) differ: run Audit & integrity` : ''}`, !!r.different?.length); } catch (e) { toast(e.message, true); } setBusy(false); }}>Bring the Google Drive copies up to date</button>}
       {isDesktop && auto !== null && (
         <label class="f check" style={{ marginTop: 14 }}><input type="checkbox" checked={auto} onChange={async (e) => { const on = e.currentTarget.checked; try { await autostart(on); setAuto(on); toast(on ? 'FRS will open when Windows starts, with today\'s reminders' : 'FRS will not open at start-up'); } catch (x) { toast(String(x), true); } }} /><span>Open FRS when Windows starts, so reminders show every morning</span></label>
       )}
@@ -206,7 +198,7 @@ function Forms() {
 export default function Settings() {
   const [tab, setTab] = useState('sims');
   const { data, reload, error } = useData('settings_get', {});
-  const TABS = [['sims', 'Simulators'], ['forms', 'Forms & signatures'], ['org', 'Organisation & dossier'], ['users', 'Users'], ['me', 'My account'], ['prog', 'Checklist programme'], ['sys', 'System']];
+  const TABS = [['sims', 'Simulators'], ['forms', 'Forms & signatures'], ['org', 'Organisation & dossier'], ['person', 'Person & handover'], ['prog', 'Checklist programme'], ['sys', 'Records folders & system']];
   return (
     <div class="page">
       <div class="head"><div><h1>Settings</h1><p>Changes are written to the audit trail. Only the Simulator Manager can change the programme, simulators and users.</p></div></div>
@@ -216,8 +208,7 @@ export default function Settings() {
       {tab === 'forms' && <Forms />}
       {data && tab === 'sims' && <Sims data={data} reload={reload} />}
       {data && tab === 'prog' && <Programme data={data} reload={reload} />}
-      {tab === 'users' && <Users />}
-      {tab === 'me' && <Me />}
+      {tab === 'person' && <Person />}
       {data && tab === 'sys' && <System data={data} />}
     </div>
   );

@@ -203,7 +203,14 @@ table.log td.num { font-variant-numeric: tabular-nums; }
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; }
 .hash { font-family: Consolas, monospace; font-size: 11.5px; word-break: break-all; color: var(--muted); }
-.qrtframe { width: 100%; height: calc(100vh - 190px); min-height: 520px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
+.checkrun section { border-top: 1px solid var(--line); padding: 12px 0; }
+.checkrun section:first-child { border-top: 0; padding-top: 0; }
+.checkrun h4 { margin: 0 0 8px; font-size: 14px; }
+.checkrun .findings { background: #fbf6ea; border: 1px solid #ecdcb4; border-radius: var(--radius); padding: 10px 12px; margin-bottom: 10px; font-size: 13px; display: grid; gap: 4px; }
+.checkrun table.mini { font-size: 11px; border-collapse: collapse; margin-top: 4px; }
+.checkrun table.mini td { padding: 2px 6px; border-bottom: 1px solid var(--line); }
+.pdfprev { width: 100%; height: 70vh; border: 1px solid var(--line); border-radius: var(--radius); margin-top: 10px; background: #fff; }
+.modal.wide { width: min(1180px, 96vw); }
 .figs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
 .fig { border-left: 3px solid var(--bronze); padding: 4px 10px; }
 .fig b { display: block; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -213,9 +220,9 @@ table.log td.num { font-variant-numeric: tabular-nums; }
 /* ===== v1.1: brand, simulator workspaces, tick-off, year views ===== */
 :root { --llfa-blue: #1c3f94; --wordmark: 'Monotype Corsiva', 'Corsiva', 'URW Chancery L', 'Apple Chancery', 'Brush Script MT', cursive; }
 .rail .brand { display: block; padding: 0; border-bottom: 1px solid #1f2d50; }
-.brandmark { display: flex; align-items: center; gap: 10px; background: transparent; padding: 14px 16px; }
-.brandmark img { width: 34px; height: auto; flex: none; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35)); }
-.brandmark .wordmark { font-family: var(--wordmark); color: #efe7d4; font-size: 22px; line-height: 1.05; font-style: italic; font-weight: 600; }
+.brandmark { display: flex; align-items: center; gap: 12px; background: transparent; padding: 16px 18px 14px; }
+.brandmark img { width: 44px; height: auto; flex: none; image-rendering: auto; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35)); }
+.brandmark .wordmark { font-family: var(--wordmark); color: #f3ecdc; font-size: 25px; line-height: 1.02; font-style: italic; font-weight: 600; letter-spacing: 0.005em; -webkit-font-smoothing: antialiased; }
 .brandmark.light { padding: 0; display: inline-flex; gap: 18px; }
 .brandmark.light img { width: 76px; }
 .brandmark.light .wordmark { font-size: 36px; }
@@ -315,3 +322,9 @@ td.mc.sel { box-shadow: inset 0 0 0 2px var(--ink); }
 table.qtests { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 12.5px; }
 table.qtests td { border-top: 1px solid var(--line-soft); padding: 4px 4px; }
 table.qtests td.mono { width: 64px; color: var(--muted); }
+
+.warntext { color: #b4532a; }
+.rail .warntext { color: #f0b48a; display: block; margin-top: 4px; }
+.linkbtn { background: none; border: 0; padding: 0; color: var(--llfa-blue); text-decoration: underline; cursor: pointer; font: inherit; }
+.gate .choice { display: grid; gap: 4px; margin-top: 14px; }
+.gate .choice .btn { justify-self: start; }

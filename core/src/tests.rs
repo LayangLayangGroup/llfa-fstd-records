@@ -210,7 +210,7 @@ fn full_month_and_tamper_detection() {
     let mut app2 = App::new(cfg);
     let st = ok(&mut app2, "app_state", json!({}));
     assert_eq!(st["root"].as_str().unwrap(), root.to_string_lossy());
-    assert!(st["user"].is_null(), "a restarted app asks for sign-in");
+    assert_eq!(st["user"]["username"], "shakirin", "a restarted app opens as the department's person, no sign-in");
 }
 
 #[test]
@@ -328,4 +328,107 @@ fn opens_v1_records_folder() {
     assert!(st["root"].is_string());
     let v: String = app.db.as_ref().unwrap().query_row("SELECT v FROM meta WHERE k='schema_version'", [], |r| r.get(0)).unwrap();
     assert_eq!(v, "2");
+}
+
+#[test]
+fn split_by_simulator_and_handover() {
+    let tmp = tempfile::tempdir().unwrap();
+    let drive5 = tmp.path().join("G_TRC5000_Drive").join("LLFA FSTD Records");
+    let drive4 = tmp.path().join("H_TRC4000_Drive").join("LLFA FSTD Records");
+    let s5 = "TRC5000-P2834-014";
+    let s4 = "TRC4000-C172G-31";
+    let sims = json!([{"id": s5, "folder": drive5.to_string_lossy()}, {"id": s4, "folder": drive4.to_string_lossy()}]);
+    let mut app = App::new(tmp.path().join("cfg_laptop1"));
+    assert!(err(&mut app, "setup_split", json!({"sims": [{"id": s5, "folder": drive5.to_string_lossy()}, {"id": s4, "folder": drive5.join("x").to_string_lossy()}]})).contains("separate"));
+    ok(&mut app, "setup_split", json!({"sims": sims, "programme_start": "2026-11"}));
+    let st = ok(&mut app, "create_first_admin", json!({"full_name": "Mohamad Shakirin b Abdullah", "short_name": "Shakirin", "staff_id": "IPH081", "position": "Simulator Manager"}));
+    assert_eq!(st["user"]["short_name"], "Shakirin");
+    assert_eq!(st["uses_password"], false);
+    assert!(drive5.join(s5).join("04_QTG").is_dir() && !drive5.join(s4).exists());
+    assert!(drive4.join(s4).join("04_QTG").is_dir() && !drive4.join(s5).exists());
+    // A department document goes to the Department folder in both Drives.
+    let f = tmp.path().join("cad1003.pdf");
+    fs::write(&f, "%PDF-1.4 cad").unwrap();
+    let d = ok(&mut app, "doc_add", json!({"category": "REG", "title": "CAD 1003", "path": f.to_string_lossy()}));
+    let rec = ok(&mut app, "record_get", json!({"id": d["record_id"]}));
+    let relp = rec["record"]["rel_path"].as_str().unwrap().to_string();
+    assert!(relp.starts_with("01_Organisation/"));
+    assert!(vault::abs(&drive5.join("Department"), &relp).is_file());
+    assert!(vault::abs(&drive4.join("Department"), &relp).is_file(), "copied to the second Drive");
+    // A simulator's scan goes only to that simulator's Drive.
+    let y = ok(&mut app, "tasks_year", json!({"sim": s4, "year": 2026}));
+    let wk = y["tasks"].as_array().unwrap().iter().find(|t| t["code"] == "WEEKLY").unwrap()["id"].as_i64().unwrap();
+    let scan = tmp.path().join("scan.pdf");
+    fs::write(&scan, "%PDF-1.4 weekly").unwrap();
+    let r = ok(&mut app, "task_attach_scan", json!({"id": wk, "path": scan.to_string_lossy(), "date": "2026-11-02"}));
+    let p = ok(&mut app, "record_path", json!({"id": r["record_id"]}));
+    assert!(PathBuf::from(p["path"].as_str().unwrap()).starts_with(drive4.join(s4)));
+    // QTG run folder goes to the simulator's Drive.
+    let run = tmp.path().join("inbox").join("TRC5000_2026-11-20_1221_Run");
+    fs::create_dir_all(&run).unwrap();
+    fs::write(run.join("QRT_run_record.json"), json!({"device": s5, "quarters": {"Q2": {"tests": []}}}).to_string()).unwrap();
+    let q = ok(&mut app, "qtg_file", json!({"sim": s5, "folder": run.to_string_lossy(), "date": "2026-11-20", "block": "Q2"}));
+    let qp = ok(&mut app, "record_path", json!({"id": q["record_id"]}));
+    assert!(PathBuf::from(qp["path"].as_str().unwrap()).starts_with(drive5.join(s5)));
+    // Approved MQTG filed once, then a quarterly check filed with its report.
+    let mq = tmp.path().join("Official MQTG");
+    fs::create_dir_all(mq.join("QTG Data/AQTG Results Ref")).unwrap();
+    fs::create_dir_all(mq.join("QTG Plots")).unwrap();
+    fs::write(mq.join("QTG Data/AQTG Results Ref/AQTG_ManNr_1_Conf_1.txt"), "1 2 3").unwrap();
+    fs::write(mq.join("QTG Plots/MQTG_2.c.5 Longitudinal Trim_conf_1_dir_1.pdf"), "%PDF-1.4 mqtg").unwrap();
+    let scan = ok(&mut app, "qtg_scan", json!({"folder": mq.to_string_lossy()}));
+    assert_eq!(scan["files"].as_array().unwrap().len(), 2);
+    let items: Vec<Value> = scan["files"].as_array().unwrap().iter().map(|f| {
+        let rel = f["rel"].as_str().unwrap();
+        json!({"src": f["path"], "as": rel.trim_start_matches("QTG Data/")})
+    }).collect();
+    let m1 = ok(&mut app, "mqtg_import", json!({"sim": s5, "label": "Version 1", "date": "2026-06-10", "items": items, "info": {"label": "Version 1", "verified": {"match": 1, "total": 1}}}));
+    let cur = ok(&mut app, "mqtg_current", json!({"sim": s5}));
+    assert_eq!(cur["record"]["id"], m1["record_id"]);
+    assert!(cur["files"].as_array().unwrap().iter().any(|f| f["rel"] == "AQTG Results Ref/AQTG_ManNr_1_Conf_1.txt" && PathBuf::from(f["path"].as_str().unwrap()).is_file()));
+    let txt = ok(&mut app, "file_text", json!({"path": mq.join("QTG Data/AQTG Results Ref/AQTG_ManNr_1_Conf_1.txt").to_string_lossy()}));
+    assert_eq!(txt, "1 2 3");
+    let sh = ok(&mut app, "files_sha", json!({"paths": [mq.join("QTG Data/AQTG Results Ref/AQTG_ManNr_1_Conf_1.txt").to_string_lossy()]}));
+    assert_eq!(sh[0]["sha256"].as_str().unwrap().len(), 64);
+    let m2 = ok(&mut app, "mqtg_import", json!({"sim": s5, "label": "Version 2", "items": [{"src": mq.join("QTG Plots/MQTG_2.c.5 Longitudinal Trim_conf_1_dir_1.pdf").to_string_lossy(), "as": "QTG Plots/x.pdf"}]}));
+    let cur = ok(&mut app, "mqtg_current", json!({"sim": s5}));
+    assert_eq!(cur["record"]["id"], m2["record_id"], "a new approved MQTG supersedes the old one");
+    let y5 = ok(&mut app, "tasks_year", json!({"sim": s5, "year": 2026}));
+    let qt = y5["tasks"].as_array().unwrap().iter().find(|t| t["code"] == "QTG" && t["title"].as_str().unwrap().contains(" Q2 ")).unwrap()["id"].clone();
+    assert!(err(&mut app, "qtg_file_check", json!({"sim": s5, "date": "2026-11-20", "block": "Q2", "items": [{"src": "x", "as": "../evil"}]})).contains("Bad file name"));
+    let fc = ok(&mut app, "qtg_file_check", json!({"sim": s5, "date": "2026-11-20", "block": "Q2", "task_ids": [qt],
+        "items": [{"src": mq.join("QTG Data/AQTG Results Ref/AQTG_ManNr_1_Conf_1.txt").to_string_lossy(), "as": "QTG Data/AQTG Results Cur/AQTG_ManNr_1_Conf_1.txt"}],
+        "generated": [{"as": "LLFA-SIM-F03A_QTG_Q2.pdf", "b64": "JVBERi0xLjQK"}, {"as": "results.json", "text": "{}"}],
+        "summary": {"blocks": [{"block": "Q2", "tests": 1, "pass": 1, "fail": 0, "counts": {"OK": 1, "CHECK": 0, "FLAG": 0}, "results": []}]},
+        "f09": {"work": "QTG Run (Q2)", "comments": "Satisfied", "done_by": "Shakirin"}}));
+    assert_eq!(fc["files"], 4);
+    assert_eq!(fc["tasks_done"].as_array().unwrap().len(), 1);
+    assert!(PathBuf::from(fc["folder"].as_str().unwrap()).starts_with(drive5.join(s5)));
+    ok(&mut app, "flush", json!({}));
+    for dr in [&drive5, &drive4] {
+        assert!(dr.join("Department/00_System/frs_snapshot.db").is_file(), "database copy in {}", dr.display());
+    }
+    let rep = ok(&mut app, "integrity_check", json!({}));
+    assert_eq!(rep["report"]["ok"], true, "{}", rep["report"]);
+    assert_eq!(rep["report"]["unregistered"].as_array().unwrap().len(), 0, "{}", rep["report"]);
+    // A new person on a new laptop connects the two Drive folders and continues.
+    let mut app2 = App::new(tmp.path().join("cfg_laptop2"));
+    let info = ok(&mut app2, "inspect_folder", json!({"folder": drive4.to_string_lossy()}));
+    assert_eq!(info["snapshot"]["chain_ok"], true);
+    let st = ok(&mut app2, "connect_split", json!({"sims": sims}));
+    assert_eq!(st["user"]["short_name"], "Shakirin");
+    let docs = ok(&mut app2, "docs_list", json!({}));
+    assert_eq!(docs.as_array().unwrap().len(), 1);
+    let st = ok(&mut app2, "handover", json!({"full_name": "Ahmad Bin Ali", "short_name": "Ahmad", "staff_id": "IPH200", "position": "Simulator Manager"}));
+    assert_eq!(st["user"]["short_name"], "Ahmad");
+    let ev = ok(&mut app2, "events_list", json!({"q": "handover"}));
+    assert_eq!(ev[0]["action"], "handover");
+    let users = ok(&mut app2, "users_list", json!({}));
+    assert!(users.as_array().unwrap().iter().any(|u| u["short_name"] == "Shakirin" && u["active"] == 0));
+    // The new person's work is recorded under their name.
+    ok(&mut app2, "task_tick", json!({"id": y["tasks"].as_array().unwrap().iter().find(|t| t["code"] == "MONTHLY").unwrap()["id"], "date": "2026-11-30"}));
+    let ev = ok(&mut app2, "events_list", json!({"q": "task_done"}));
+    assert_eq!(ev[0]["user"], "ahmad", "{}", ev[0]);
+    let rep = ok(&mut app2, "integrity_check", json!({}));
+    assert_eq!(rep["report"]["ok"], true, "{}", rep["report"]);
 }
