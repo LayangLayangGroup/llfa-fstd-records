@@ -79,8 +79,10 @@ impl App {
         let id = i(a, "id")?;
         let t = query_one(self.db()?, "SELECT t.*, p.f09_text FROM tasks t LEFT JOIN programme p ON p.sim_id=t.sim_id AND p.code=t.code WHERE t.id=?1", &[&id])?
             .ok_or("Checklist item not found")?;
-        if !t["record_id"].is_null() {
-            return Err("A scan is already filed for this item. Void it in the Records explorer first if it is wrong.".into());
+        let replace_reason = so(a, "replace_reason").unwrap_or_default();
+        let old_rec = t["record_id"].as_i64();
+        if old_rec.is_some() && replace_reason.trim().len() < 5 {
+            return Err("A scan is already filed for this item. Use Replace scan and say why.".into());
         }
         if vstr(&t, "status") == "na" {
             return Err("This item is marked not applicable. Reopen it first.".into());
@@ -119,6 +121,13 @@ impl App {
                 root_folder: None,
             };
             let rid = app.file_from_path(&nr, &src)?;
+            if let Some(old) = old_rec {
+                // Wrong scan: it stays sealed in the vault as a voided record.
+                app.db()?.execute("UPDATE records SET status='void', void_reason=?1 WHERE id=?2 AND status<>'void'", params![replace_reason, old]).map_err(e)?;
+                app.db()?.execute("UPDATE tasks SET record_id=?1, updated_at=?2 WHERE id=?3", params![rid, dates::now_ts(), id]).map_err(e)?;
+                app.log("task_scan_replaced", "task", &id.to_string(), json!({"task": title, "old_record": old, "record": rid, "reason": replace_reason}))?;
+                return Ok(json!({"record_id": rid, "replaced": old}));
+            }
             if vstr(&t, "status") == "open" {
                 app.complete_tasks(&sim, &[id], Some(rid), &date, a.get("f09"))?;
             } else {

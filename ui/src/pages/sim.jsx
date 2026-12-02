@@ -85,6 +85,7 @@ function TickRow({ t, today, onDone }) {
   const [date, setDate] = useState(t.due_date < today ? t.due_date : today);
   const [line, setLine] = useState(!!t.f09_text);
   const [undo, setUndo] = useState(false);
+  const [repl, setRepl] = useState(false);
   const [na, setNa] = useState(false);
   const [busy, setBusy] = useState(false);
   const f09 = () => (line && t.f09_text ? { work: t.f09_text, done_by: user.short_name, comments: 'Satisfied', date } : undefined);
@@ -123,9 +124,17 @@ function TickRow({ t, today, onDone }) {
           </>
         )}
         {t.status === 'done' && !t.record_id && <button class="btn" disabled={busy} onClick={upload}>Upload scan</button>}
+        {t.status === 'done' && !!t.record_id && <button class="btn ghost sm" onClick={() => setRepl(true)}>Replace scan</button>}
         {t.status !== 'open' && <button class="btn ghost sm" onClick={() => setUndo(true)}>Undo</button>}
       </div>
       {undo && <ReasonModal title={`Reopen "${t.title}"`} sub="Any scan stays on file. The F09 line, if any, stays until you remove it in the F09 tab." action="Reopen" onClose={() => setUndo(false)} onSubmit={async (r) => { await call('task_reopen', { id: t.id, reason: r }); onDone(); }} />}
+      {repl && <ReasonModal title={`Replace the scan for "${t.title}"`} sub="The wrong scan stays sealed in the records folder, marked void with your reason. The item stays done." label="Why is the filed scan wrong?" action="Choose the correct scan…" onClose={() => setRepl(false)} onSubmit={async (r) => {
+        if (r.length < 5) throw new Error('Say why the scan is wrong (at least a few words)');
+        const p = await pick({ title: `Correct scan of ${t.title}`, filters: [{ name: 'PDF or image', extensions: ['pdf', 'jpg', 'jpeg', 'png', 'tif', 'tiff'] }] });
+        if (!p) throw new Error('No file chosen');
+        await call('task_attach_scan', { id: t.id, path: Array.isArray(p) ? p[0] : p, replace_reason: r });
+        toast(`Scan replaced for ${t.title}`); onDone();
+      }} />}
       {na && <ReasonModal title={`Mark "${t.title}" not applicable`} action="Mark N/A" onClose={() => setNa(false)} onSubmit={async (r) => { await call('task_na', { id: t.id, reason: r }); onDone(); }} />}
     </div>
   );

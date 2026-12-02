@@ -38,6 +38,7 @@ export default function Help() {
       <h2>What an auditor can rely on</h2>
       <ul>
         <li><b>Nothing is deleted or overwritten.</b> A wrong record is voided with a reason; a new version supersedes the old one. Both stay on file.</li>
+        <li><b>Filed the wrong file?</b> Documents: <i>Correct / remove</i> next to the document (fix the details, replace the file, or remove a duplicate). Checklist scans: <i>Replace scan</i> on the ticked item. Other records: void them in the Records explorer. The wrong file stays on file, marked void, with your reason.</li>
         <li><b>Every file is sealed.</b> Its SHA-256 fingerprint, who filed it and when are recorded the moment it is filed, and the file is set read-only.</li>
         <li><b>Every action is in the audit trail</b>, and each entry is chained to the one before. Editing or removing any entry breaks the chain, and the integrity check reports it.</li>
         <li><b>The wet-signed scan is the official record.</b> Electronic signatures are for internal routing. Generated forms carry the audit-trail seal in the footer, so the signed paper fixes the state of the records on that day.</li>

@@ -90,6 +90,9 @@ impl App {
             "docs_list" => self.docs_list(a),
             "doc_add" => self.doc_add(a),
             "doc_set_status" => self.doc_set_status(a),
+            "doc_edit" => self.doc_edit(a),
+            "doc_remove" => self.doc_remove(a),
+            "doc_import" => self.doc_import(a),
             "form_master_b64" => self.form_master_b64(a),
             "form_masters_seed" => self.form_masters_seed(a),
             // QTG
@@ -887,11 +890,12 @@ impl App {
     fn docs_list(&self, a: &Value) -> R<Value> {
         let cat = so(a, "category").unwrap_or_default();
         let st = so(a, "status").unwrap_or_default();
+        let removed = if bo(a, "include_removed") { "1" } else { "0" }.to_string();
         Ok(json!(query(
             self.db()?,
-            "SELECT d.*, r.rel_path, r.sha256, r.size, r.orig_name FROM documents d LEFT JOIN records r ON r.id=d.record_id
-             WHERE (?1='' OR d.category=?1) AND (?2='' OR d.status=?2) ORDER BY d.category, d.doc_no, d.title, d.id DESC",
-            &[&cat, &st]
+            "SELECT d.*, r.rel_path, r.sha256, r.size, r.orig_name, r.void_reason AS removed_reason FROM documents d LEFT JOIN records r ON r.id=d.record_id
+             WHERE (?1='' OR d.category=?1) AND (?2='' OR d.status=?2) AND (?3='1' OR d.status<>'removed') ORDER BY d.category, d.doc_no, d.title, d.id DESC",
+            &[&cat, &st, &removed]
         )?))
     }
 
@@ -915,6 +919,33 @@ impl App {
             }
         }
         let src = PathBuf::from(s(a, "path")?);
+        if !src.is_file() {
+            return Err(format!("File not found: {}", src.display()));
+        }
+        // The same file filed twice for the same simulator is almost always a slip.
+        if !bo(a, "allow_duplicate") {
+            let (sha0, _) = vault::sha256_file(&src)?;
+            let rid = io(a, "replace_id").unwrap_or(-1);
+            let dup = query_one(
+                self.db()?,
+                "SELECT d.id, d.title, d.applies_to FROM documents d JOIN records r ON r.id=d.record_id WHERE r.sha256=?1 AND d.applies_to=?2 AND d.status<>'removed' AND d.id<>?3 LIMIT 1",
+                &[&sha0, &applies, &rid],
+            )?;
+            if let Some(d) = dup {
+                if bo(a, "skip_duplicate") {
+                    return Ok(json!({"skipped": true, "existing": d["id"], "why": format!("same file already filed as {}", vstr(&d, "title"))}));
+                }
+                return Err(format!("This file is already in the library as \"{}\" ({}). Use Correct / remove on that entry, or add a new revision.", vstr(&d, "title"), if vstr(&d, "applies_to") == "ALL" { "whole department".to_string() } else { vstr(&d, "applies_to") }));
+            }
+        }
+        if bo(a, "skip_duplicate") && cat == "FORM" {
+            let dn = so(a, "doc_no").unwrap_or_default();
+            if !dn.is_empty() {
+                if let Some(d) = query_one(self.db()?, "SELECT id, title FROM documents WHERE category='FORM' AND doc_no=?1 AND status='current' LIMIT 1", &[&dn])? {
+                    return Ok(json!({"skipped": true, "existing": d["id"], "why": format!("{dn} master already current")}));
+                }
+            }
+        }
         let root = self.root()?.to_path_buf();
         let date = so(a, "effective").unwrap_or_else(|| ymd(dates::today()));
         let dir = if applies != "ALL" && cat == "CERT" {
@@ -925,6 +956,17 @@ impl App {
             root.join("01_Organisation").join(catalog::doc_folder(&cat))
         };
         let supersede = io(a, "supersede_id");
+        let replace = io(a, "replace_id");
+        let replace_reason = so(a, "replace_reason").unwrap_or_default();
+        if let Some(old) = replace {
+            if replace_reason.trim().len() < 5 {
+                return Err("Say why the file is being replaced (at least a few words)".into());
+            }
+            let d = query_one(self.db()?, "SELECT status FROM documents WHERE id=?1", &[&old])?.ok_or("Document to replace not found")?;
+            if vstr(&d, "status") == "removed" {
+                return Err("That document was already removed".into());
+            }
+        }
         self.tx(|app| {
             let id = app.next_record_id()?;
             let doc_no = so(a, "doc_no").unwrap_or_default();
@@ -974,6 +1016,11 @@ impl App {
                 app.db()?.execute("UPDATE documents SET status='superseded', superseded_by=?1 WHERE id=?2", params![did, old]).map_err(e)?;
                 app.log("document_superseded", "document", &old.to_string(), json!({"by": did}))?;
             }
+            if let Some(old) = replace {
+                // The new upload takes the wrong one's place, including its place in the revision history.
+                app.db()?.execute("UPDATE documents SET superseded_by=?1 WHERE superseded_by=?2", params![did, old]).map_err(e)?;
+                app.remove_doc_in_tx(old, &replace_reason, Some(did))?;
+            }
             Ok(json!({"id": did, "record_id": id}))
         })
     }
@@ -984,9 +1031,166 @@ impl App {
         if !["current", "draft", "awaiting_caam", "superseded", "withdrawn"].contains(&status.as_str()) {
             return Err("Unknown document status".into());
         }
+        let d = query_one(self.db()?, "SELECT status FROM documents WHERE id=?1", &[&id])?.ok_or("Document not found")?;
+        if vstr(&d, "status") == "removed" {
+            return Err("This document was removed; upload it again if it is needed".into());
+        }
         self.db()?.execute("UPDATE documents SET status=?1 WHERE id=?2", params![status, id]).map_err(e)?;
         self.log("document_status_changed", "document", &id.to_string(), json!({"status": status, "note": so(a, "note")}))?;
         Ok(json!({"ok": true}))
+    }
+
+    /// Files a list of documents from a CSV (path, category, title, doc_no, issue, revision,
+    /// effective, review_due, applies_to, status, notes). Paths may be relative to the CSV.
+    /// With check=true nothing is filed; each row is only checked.
+    fn doc_import(&mut self, a: &Value) -> R<Value> {
+        let list = PathBuf::from(s(a, "path")?);
+        let text = fs::read_to_string(&list).map_err(|x| format!("Cannot read {}: {x}", list.display()))?;
+        let rows = parse_csv(text.trim_start_matches('\u{feff}'));
+        let mut it = rows.into_iter();
+        let head: Vec<String> = it.next().ok_or("The list is empty")?.into_iter().map(|h| h.trim().to_lowercase()).collect();
+        let col = |n: &str| head.iter().position(|h| h == n);
+        for need in ["path", "category", "title"] {
+            if col(need).is_none() {
+                return Err(format!("The list needs a \"{need}\" column"));
+            }
+        }
+        let base = list.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+        let check = bo(a, "check");
+        let mut out = vec![];
+        for (n, r) in it.enumerate() {
+            if r.iter().all(|c| c.trim().is_empty()) {
+                continue;
+            }
+            let get = |k: &str| col(k).and_then(|i| r.get(i)).map(|v| v.trim().to_string()).unwrap_or_default();
+            let mut p = PathBuf::from(get("path").replace('\\', std::path::MAIN_SEPARATOR_STR).replace('/', std::path::MAIN_SEPARATOR_STR));
+            if p.is_relative() {
+                p = base.join(p);
+            }
+            let mut args = serde_json::Map::new();
+            for k in ["category", "title", "doc_no", "issue", "revision", "effective", "review_due", "applies_to", "status", "notes"] {
+                let v = get(k);
+                if !v.is_empty() {
+                    args.insert(k.into(), json!(v));
+                }
+            }
+            args.insert("path".into(), json!(p.to_string_lossy()));
+            args.insert("skip_duplicate".into(), json!(true));
+            let title = get("title");
+            let res = if !p.is_file() {
+                json!({"row": n + 2, "title": title, "result": "error", "detail": format!("File not found: {}", p.display())})
+            } else if check {
+                json!({"row": n + 2, "title": title, "category": get("category"), "applies_to": get("applies_to"), "file": p.file_name().map(|x| x.to_string_lossy().to_string()), "result": "ready"})
+            } else {
+                match self.doc_add(&Value::Object(args)) {
+                    Ok(v) if v["skipped"] == true => json!({"row": n + 2, "title": title, "result": "skipped", "detail": v["why"]}),
+                    Ok(v) => json!({"row": n + 2, "title": title, "result": "added", "id": v["id"]}),
+                    Err(x) => json!({"row": n + 2, "title": title, "result": "error", "detail": x}),
+                }
+            };
+            out.push(res);
+        }
+        if !check {
+            let added = out.iter().filter(|r| r["result"] == "added").count();
+            self.log("documents_imported", "document", "", json!({"list": list.to_string_lossy(), "added": added, "rows": out.len()}))?;
+        }
+        Ok(json!({"rows": out}))
+    }
+
+    /// Corrects the details of a document entry (typing mistakes). The filed file is not touched.
+    fn doc_edit(&mut self, a: &Value) -> R<Value> {
+        let id = i(a, "id")?;
+        let old = query_one(self.db()?, "SELECT * FROM documents WHERE id=?1", &[&id])?.ok_or("Document not found")?;
+        if vstr(&old, "status") == "removed" {
+            return Err("This document was removed; it cannot be edited".into());
+        }
+        let reason = s(a, "reason")?;
+        if reason.trim().len() < 3 {
+            return Err("Say what you are correcting".into());
+        }
+        let title = s(a, "title")?;
+        let applies = so(a, "applies_to").unwrap_or_else(|| vstr(&old, "applies_to"));
+        if applies != "ALL" {
+            self.sim_exists(&applies)?;
+        }
+        for k in ["effective", "review_due"] {
+            if let Some(v) = so(a, k) {
+                parse(&v)?;
+            }
+        }
+        let fields = ["doc_no", "title", "issue", "revision", "effective", "review_due", "notes"];
+        let mut changes = serde_json::Map::new();
+        for k in fields {
+            let nv = so(a, k).unwrap_or_default();
+            let ov = vstr(&old, k);
+            if nv != ov {
+                changes.insert(k.into(), json!({"from": ov, "to": nv}));
+            }
+        }
+        if applies != vstr(&old, "applies_to") {
+            changes.insert("applies_to".into(), json!({"from": vstr(&old, "applies_to"), "to": applies}));
+        }
+        if changes.is_empty() {
+            return Err("Nothing was changed".into());
+        }
+        self.tx(|app| {
+            app.db()?
+                .execute(
+                    "UPDATE documents SET doc_no=?1, title=?2, issue=?3, revision=?4, effective=?5, review_due=?6, notes=?7, applies_to=?8 WHERE id=?9",
+                    params![so(a, "doc_no").unwrap_or_default(), title, so(a, "issue"), so(a, "revision"), so(a, "effective"), so(a, "review_due"), so(a, "notes"), applies, id],
+                )
+                .map_err(e)?;
+            if let Some(rid) = old["record_id"].as_i64() {
+                let sim: Option<String> = if applies == "ALL" { None } else { Some(applies.clone()) };
+                app.db()?
+                    .execute("UPDATE records SET title=?1, form_ref=?2, sim_id=?3 WHERE id=?4", params![title, so(a, "doc_no").unwrap_or_default(), sim, rid])
+                    .map_err(e)?;
+            }
+            app.log("document_corrected", "document", &id.to_string(), json!({"reason": reason, "changes": changes}))?;
+            Ok(json!({"ok": true}))
+        })
+    }
+
+    /// Takes a wrongly uploaded document out of the library. Nothing is deleted:
+    /// the file stays sealed in the vault as a voided record, with the reason.
+    fn doc_remove(&mut self, a: &Value) -> R<Value> {
+        let id = i(a, "id")?;
+        let reason = s(a, "reason")?;
+        if reason.trim().len() < 5 {
+            return Err("Say why this document is being removed (at least a few words)".into());
+        }
+        let d = query_one(self.db()?, "SELECT status FROM documents WHERE id=?1", &[&id])?.ok_or("Document not found")?;
+        if vstr(&d, "status") == "removed" {
+            return Err("Already removed".into());
+        }
+        self.tx(|app| Ok(json!({"restored": app.remove_doc_in_tx(id, &reason, None)?})))
+    }
+
+    /// Marks a document removed and voids its record. If it had replaced an older
+    /// revision (and is not itself being replaced), that revision becomes current again.
+    pub(crate) fn remove_doc_in_tx(&self, id: i64, reason: &str, replaced_by: Option<i64>) -> R<Option<i64>> {
+        let d = query_one(self.db()?, "SELECT * FROM documents WHERE id=?1", &[&id])?.ok_or("Document not found")?;
+        self.db()?.execute("UPDATE documents SET status='removed', superseded_by=?1 WHERE id=?2", params![replaced_by, id]).map_err(e)?;
+        if let Some(rid) = d["record_id"].as_i64() {
+            self.db()?
+                .execute("UPDATE records SET status='void', void_reason=?1 WHERE id=?2 AND status<>'void'", params![reason, rid])
+                .map_err(e)?;
+        }
+        let mut restored = None;
+        if replaced_by.is_none() {
+            if let Some(prev) = query_one(self.db()?, "SELECT id FROM documents WHERE superseded_by=?1 AND status='superseded' ORDER BY id DESC LIMIT 1", &[&id])? {
+                let pid = prev["id"].as_i64().unwrap_or(0);
+                self.db()?.execute("UPDATE documents SET status='current', superseded_by=NULL WHERE id=?1", [pid]).map_err(e)?;
+                restored = Some(pid);
+            }
+        }
+        self.log(
+            "document_removed",
+            "document",
+            &id.to_string(),
+            json!({"title": vstr(&d, "title"), "doc_no": vstr(&d, "doc_no"), "reason": reason, "record": d["record_id"], "replaced_by": replaced_by, "previous_revision_restored": restored}),
+        )?;
+        Ok(restored)
     }
 
     fn form_master_b64(&self, a: &Value) -> R<Value> {
@@ -1012,7 +1216,7 @@ impl App {
         let mut added = 0;
         for it in items {
             let fr = s(&it, "form_ref")?;
-            let exists: i64 = self.db()?.query_row("SELECT COUNT(*) FROM documents WHERE category='FORM' AND doc_no=?1", [&fr], |r| r.get(0)).map_err(e)?;
+            let exists: i64 = self.db()?.query_row("SELECT COUNT(*) FROM documents WHERE category='FORM' AND doc_no=?1 AND status<>'removed'", [&fr], |r| r.get(0)).map_err(e)?;
             if exists > 0 {
                 continue;
             }
@@ -1521,4 +1725,43 @@ impl App {
         self.log("audit_pack_created", "system", "", json!({"folder": vault::rel(&root, &dest), "sims": sims, "from": from, "to": to, "items": n, "integrity_ok": rep["ok"]}))?;
         Ok(json!({"folder": dest.to_string_lossy(), "items": n, "integrity_ok": rep["ok"]}))
     }
+}
+
+/// Minimal CSV reader (RFC 4180 quoting, comma separated).
+pub(crate) fn parse_csv(t: &str) -> Vec<Vec<String>> {
+    let mut rows = vec![];
+    let mut row = vec![];
+    let mut cell = String::new();
+    let mut q = false;
+    let mut ch = t.chars().peekable();
+    while let Some(c) = ch.next() {
+        if q {
+            if c == '"' {
+                if ch.peek() == Some(&'"') {
+                    cell.push('"');
+                    ch.next();
+                } else {
+                    q = false;
+                }
+            } else {
+                cell.push(c);
+            }
+        } else {
+            match c {
+                '"' => q = true,
+                ',' => row.push(std::mem::take(&mut cell)),
+                '\r' => {}
+                '\n' => {
+                    row.push(std::mem::take(&mut cell));
+                    rows.push(std::mem::take(&mut row));
+                }
+                _ => cell.push(c),
+            }
+        }
+    }
+    if !cell.is_empty() || !row.is_empty() {
+        row.push(cell);
+        rows.push(row);
+    }
+    rows
 }

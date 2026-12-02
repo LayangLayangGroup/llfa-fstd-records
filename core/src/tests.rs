@@ -227,6 +227,14 @@ fn tick_scan_no_sessions_and_reports() {
     let r = ok(&mut app, "task_attach_scan", json!({"id": wk, "path": scan.to_string_lossy()}));
     assert!(r["record_id"].as_i64().unwrap() > 0);
     assert!(err(&mut app, "task_attach_scan", json!({"id": wk, "path": scan.to_string_lossy()})).contains("already filed"));
+    // Wrong scan: replace it; the old one stays on file as void.
+    let scan2 = tmp.path().join("scan2.pdf");
+    fs::write(&scan2, "%PDF-1.4 right scan").unwrap();
+    let r2 = ok(&mut app, "task_attach_scan", json!({"id": wk, "path": scan2.to_string_lossy(), "replace_reason": "Wrong week's sheet scanned"}));
+    assert_eq!(r2["replaced"], r["record_id"]);
+    let old = ok(&mut app, "record_get", json!({"id": r["record_id"]}));
+    assert_eq!(old["record"]["status"], "void");
+    let r = r2;
     let rec = ok(&mut app, "record_get", json!({"id": r["record_id"]}));
     assert_eq!(rec["record"]["activity_date"], "2026-11-02", "scan takes the date the check was ticked");
     // Attaching a scan to an open item closes it.
@@ -248,6 +256,49 @@ fn tick_scan_no_sessions_and_reports() {
     let s1 = ok(&mut app, "report_save", json!({"kind": "dossier", "title": "CAAM dossier 2026/27", "sims": [sim, "TRC5000-P2834-014"], "from": "2026-06", "to": "2027-05", "b64": pdf}));
     let p = ok(&mut app, "record_path", json!({"id": s1["record_id"]}));
     assert!(p["path"].as_str().unwrap().replace('\\', "/").contains("09_Reports_and_Dossiers/2027/"));
+    // Documents: correct details, replace a wrong file, remove a duplicate.
+    let coq = tmp.path().join("coq.pdf");
+    fs::write(&coq, "%PDF-1.4 coq").unwrap();
+    let d1 = ok(&mut app, "doc_add", json!({"category": "CERT", "title": "Certificate of Qualification (CoQ)", "applies_to": sim, "path": coq.to_string_lossy()}));
+    assert!(err(&mut app, "doc_add", json!({"category": "CERT", "title": "Certificate of Qualification (CoQ)", "applies_to": sim, "path": coq.to_string_lossy()})).contains("already in the library"));
+    let d2 = ok(&mut app, "doc_add", json!({"category": "CERT", "title": "Certificate of Qualification (CoQ)", "applies_to": sim, "path": coq.to_string_lossy(), "allow_duplicate": true}));
+    assert!(err(&mut app, "doc_remove", json!({"id": d2["id"], "reason": "dup"})).contains("why"));
+    ok(&mut app, "doc_remove", json!({"id": d2["id"], "reason": "Uploaded twice by mistake"}));
+    let list = ok(&mut app, "docs_list", json!({}));
+    assert_eq!(list.as_array().unwrap().iter().filter(|d| d["applies_to"] == sim).count(), 1, "removed document is hidden");
+    let all = ok(&mut app, "docs_list", json!({"include_removed": true}));
+    assert!(all.as_array().unwrap().iter().any(|d| d["id"] == d2["id"] && d["status"] == "removed" && d["removed_reason"] == "Uploaded twice by mistake"));
+    assert!(err(&mut app, "doc_edit", json!({"id": d1["id"], "title": "Certificate of Qualification (CoQ)", "applies_to": sim, "reason": "no change"})).contains("Nothing"));
+    ok(&mut app, "doc_edit", json!({"id": d1["id"], "title": "Certificate of Qualification (CoQ)", "doc_no": "CAAM/BOP/55", "issue": "1", "applies_to": sim, "reason": "Add certificate number"}));
+    let uac = tmp.path().join("uac.pdf");
+    fs::write(&uac, "%PDF-1.4 uac").unwrap();
+    let d3 = ok(&mut app, "doc_add", json!({"category": "CERT", "title": "User Approval Certificate (UAC)", "applies_to": sim, "path": uac.to_string_lossy(), "replace_id": d1["id"], "replace_reason": "Wrong file chosen for the CoQ entry"}));
+    let all = ok(&mut app, "docs_list", json!({"include_removed": true}));
+    let st = |id: &Value| all.as_array().unwrap().iter().find(|d| d["id"] == *id).unwrap()["status"].clone();
+    assert_eq!(st(&d1["id"]), "removed");
+    assert_eq!(st(&d3["id"]), "current");
+    // Removing a new revision brings the previous one back.
+    let uac2 = tmp.path().join("uac2.pdf");
+    fs::write(&uac2, "%PDF-1.4 uac rev").unwrap();
+    let d4 = ok(&mut app, "doc_add", json!({"category": "CERT", "title": "User Approval Certificate (UAC)", "applies_to": sim, "path": uac2.to_string_lossy(), "supersede_id": d3["id"]}));
+    let r = ok(&mut app, "doc_remove", json!({"id": d4["id"], "reason": "Revision filed by mistake"}));
+    assert_eq!(r["restored"], d3["id"]);
+    // Importing a list: relative paths, quoted commas, duplicates skipped, missing files reported.
+    let lib = tmp.path().join("lib");
+    fs::create_dir_all(lib.join("Regs")).unwrap();
+    fs::write(lib.join("Regs/CAD 1003.pdf"), "%PDF-1.4 cad1003").unwrap();
+    fs::write(lib.join("import.csv"), "\u{feff}path,category,title,doc_no,issue,revision,applies_to\r\nRegs/CAD 1003.pdf,REG,\"CAD 1003 - FSTD, ISS01/REV02\",CAD 1003,01,02,ALL\r\n../uac.pdf,CERT,User Approval Certificate (UAC),,,,TRC5000-P2834-014\r\nmissing.pdf,REG,Missing,,,,ALL\r\n").unwrap();
+    let chk = ok(&mut app, "doc_import", json!({"path": lib.join("import.csv").to_string_lossy(), "check": true}));
+    let res: Vec<String> = chk["rows"].as_array().unwrap().iter().map(|r| r["result"].as_str().unwrap().to_string()).collect();
+    assert_eq!(res, ["ready", "ready", "error"]);
+    let imp = ok(&mut app, "doc_import", json!({"path": lib.join("import.csv").to_string_lossy()}));
+    assert_eq!(imp["rows"][0]["result"], "added");
+    assert_eq!(imp["rows"][1]["result"], "added", "same file for another simulator is not a duplicate");
+    let again = ok(&mut app, "doc_import", json!({"path": lib.join("import.csv").to_string_lossy()}));
+    assert_eq!(again["rows"][0]["result"], "skipped");
+    assert_eq!(again["rows"][1]["result"], "skipped");
+    let all = ok(&mut app, "docs_list", json!({"category": "REG"}));
+    assert_eq!(all[0]["title"], "CAD 1003 - FSTD, ISS01/REV02");
     let rep = ok(&mut app, "integrity_check", json!({}));
     assert_eq!(rep["report"]["ok"], true, "{}", rep["report"]);
     assert_eq!(rep["report"]["unregistered"].as_array().unwrap().len(), 0);
