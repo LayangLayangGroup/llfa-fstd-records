@@ -19,7 +19,7 @@ function Panel({ s, onOpen }) {
       <div class="title">
         <b>{sim.id}</b>
         <span>{sim.short} {sim.qualification} · CAAM {sim.caam_id}</span>
-        <button class="go-link" onClick={onOpen}>Open this month</button>
+        <button class="go-link" onClick={onOpen}>Open {sim.id.split('-')[0]}</button>
       </div>
       <div class="cells">
         <div class={`cell big ${svc}`} title="From open defects (F08)">{svcText}<small>{s.open_defects.length ? `${s.open_defects.length} open defect${s.open_defects.length > 1 ? 's' : ''}` : 'No open defects'}</small></div>
@@ -49,14 +49,14 @@ export default function Dashboard() {
         </div>
       </div>
       <div class="split">
-        {data.sims.map((s) => <Panel s={s} onOpen={() => { setSim(s.sim.id); nav('month', { month: data.month }); }} />)}
+        {data.sims.map((s) => <Panel s={s} onOpen={() => nav('sim', { sim: s.sim.id })} />)}
       </div>
 
       <h2>What needs doing <span class="sub">{data.alerts.length ? `${data.alerts.length} item${data.alerts.length > 1 ? 's' : ''}, most urgent first` : ''}</span></h2>
       <div class="sheet alerts">
         {data.alerts.length === 0 && <div class="empty">Nothing is overdue or due this week. Everything on the checklist is up to date.</div>}
         {data.alerts.map((a) => (
-          <div class="alert" onClick={() => go(a.target)} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && go(a.target)}>
+          <div class="alert" onClick={() => go(a.target, a.sim)} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && go(a.target, a.sim)}>
             <span class={`lv ${a.level}`}>{a.level}</span>
             <div><b>{a.title}</b><div class="small muted">{a.detail}</div></div>
             <span class="small muted nowrap">{a.sim ? simShort(a.sim) : ''}</span>

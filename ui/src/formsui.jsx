@@ -2,7 +2,7 @@
 import { h } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { call, pick, openPath, asset, b64ToBytes, bytesToB64 } from './api.js';
-import { LAYOUT_VERIFIED } from './forms.js';
+import { KNOWN_MASTERS } from './forms.js';
 import { useApp, Modal, Field, Input, Area, Select, Err, ESignModal, dmy, baseName, todayIso, nowStamp, rid } from './ui.jsx';
 
 export const RTYPE_OPTIONS = [
@@ -19,17 +19,38 @@ export const RTYPE_OPTIONS = [
   ['OTHER', 'Other evidence'],
 ];
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 
-export async function getMaster(ref) {
+async function sha256hex(bytes) {
   try {
-    const m = await call('form_master_b64', { form_ref: ref });
-    if (m?.b64) {
-      const ir = `${m.issue || ''}/${m.revision || ''}`;
-      return { bytes: b64ToBytes(m.b64), warn: LAYOUT_VERIFIED[ref] && ir !== LAYOUT_VERIFIED[ref] ? `The ${ref} master in the library is Issue ${m.issue} Rev ${m.revision}. FRS fills the Issue 3 Rev 0 layout; check the generated form carefully.` : '' };
-    }
-  } catch {}
-  return { bytes: await asset(`forms/${ref}.pdf`), warn: '' };
+    const d = await crypto.subtle.digest('SHA-256', bytes);
+    return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch { return ''; }
+}
+
+/**
+ * The master to fill for a form. With signed=true the approved, pre-signed master
+ * (doc no. "<ref>-SIGNED") is used when the library has one.
+ */
+export async function getMaster(ref, signed = false) {
+  for (const docNo of signed ? [`${ref}-SIGNED`, ref] : [ref]) {
+    try {
+      const m = await call('form_master_b64', { form_ref: docNo });
+      if (m?.b64) {
+        const bytes = b64ToBytes(m.b64);
+        const sha = await sha256hex(bytes);
+        const known = Object.values(KNOWN_MASTERS).includes(sha);
+        return { bytes, signed: docNo.endsWith('-SIGNED'), docNo, warn: known ? '' : `The ${docNo} master in the library is a newer version (Issue ${m.issue || '-'} Rev ${m.revision || '-'}). Check the first form FRS fills on it lines up before you issue it.` };
+      }
+    } catch {}
+  }
+  const name = signed ? `${ref}-SIGNED` : ref;
+  try { return { bytes: await asset(`forms/${name}.pdf`), signed, docNo: name, warn: '' }; } catch {}
+  return { bytes: await asset(`forms/${ref}.pdf`), signed: false, docNo: ref, warn: '' };
+}
+
+export async function hasSignedMaster(ref) {
+  try { const m = await call('form_master_b64', { form_ref: `${ref}-SIGNED` }); return !!m?.b64; } catch { return false; }
 }
 
 /** Saves a generated PDF as a record and opens it. */
@@ -41,17 +62,20 @@ export async function saveGenerated({ sim, rtype, period, title, bytes, status, 
 }
 
 /**
- * Footer for form generators: names, then "Save draft" or "Sign electronically and save".
- * build(esign) must return the PDF bytes.
+ * Footer for form generators. "Issue on signed form" fills the approved, pre-signed
+ * master and files it as the official record at once. "Blank form" fills the blank
+ * master for wet signatures (attach the signed scan afterwards).
+ * build({signed}) returns the PDF bytes; save(bytes, status) stores it.
  */
-export function GenerateFooter({ onClose, build, save, busy, setBusy, setErr, purpose }) {
-  const [signing, setSigning] = useState(false);
-  const run = async (esign) => {
+export function GenerateFooter({ onClose, build, save, busy, setBusy, setErr, formRef }) {
+  const [signedOk, setSignedOk] = useState(null);
+  useEffect(() => { hasSignedMaster(formRef).then(setSignedOk); }, [formRef]);
+  const run = async (signed) => {
     setBusy(true);
     setErr('');
     try {
-      const bytes = await build(esign);
-      await save(bytes, esign ? 'e_signed' : 'draft');
+      const bytes = await build({ signed });
+      await save(bytes, signed ? 'signed' : 'draft');
       onClose();
     } catch (e) {
       setErr(e.message);
@@ -60,19 +84,8 @@ export function GenerateFooter({ onClose, build, save, busy, setBusy, setErr, pu
   };
   return [
     <button class="btn" onClick={onClose}>Cancel</button>,
-    <button class="btn" disabled={busy} onClick={() => run(null)}>Save draft</button>,
-    <button class="btn bronze" disabled={busy} onClick={() => setSigning(true)}>Sign electronically and save</button>,
-    signing && (
-      <ESignModal
-        purpose={purpose}
-        onClose={() => setSigning(false)}
-        onSigned={async (s) => {
-          let sigPng = null;
-          if (s.signature_b64) sigPng = b64ToBytes(s.signature_b64);
-          await run({ name: s.name, staff_id: s.staff_id, ts: s.ts, event: s.event, sigPng });
-        }}
-      />
-    ),
+    <button class="btn" disabled={busy} onClick={() => run(false)} title="Fills the blank form; print it, sign by hand, then attach the scan">Blank form for wet signature</button>,
+    <button class="btn bronze" disabled={busy || signedOk === false} onClick={() => run(true)} title={signedOk === false ? 'No approved signed form in Settings → Forms & signatures' : 'Fills the approved signed form and files it as the official record'}>Issue on signed form</button>,
   ];
 }
 
@@ -205,24 +218,18 @@ export async function openRecord(id, toast) {
 }
 
 export const FORM_MASTERS = [
-  ['LLFA-SIM-F01', 'FSTD Daily / Weekly Check'],
-  ['LLFA-SIM-F02', 'FSTD Monthly (50 Hours) Check'],
-  ['LLFA-SIM-F03', 'FSTD 3 / 6 Month Check'],
-  ['LLFA-SIM-F04', 'FSTD Flight & Discrepancy Log'],
-  ['LLFA-SIM-F05', 'Configuration Control Sheet (CCS)'],
-  ['LLFA-SIM-F06', 'Safety Briefing Attendance'],
   ['LLFA-SIM-F07', 'FSTD Utilisation / Reliability Report'],
   ['LLFA-SIM-F08', 'FSTD Defect Log Form'],
   ['LLFA-SIM-F08A', 'FSTD Master Defect Register'],
   ['LLFA-SIM-F09', 'FSTD Monthly Log Summary'],
-  ['TRC-SUBJ', 'TRC Subjective Test Form (every 3 months)'],
 ];
+export const SIGNED_NOTE = 'Approved signed form: Checked/Compiled by Mohamad Shakirin, Acknowledged/Reviewed by Capt. Norzi Azman';
 
 export async function seedFormMasters() {
   const items = [];
   for (const [ref, title] of FORM_MASTERS) {
-    const b = await asset(`forms/${ref}.pdf`);
-    items.push({ form_ref: ref, title, issue: ref === 'TRC-SUBJ' ? '' : '3', revision: ref === 'TRC-SUBJ' ? '' : '0', b64: bytesToB64(b) });
+    items.push({ form_ref: ref, title: `${title} (blank)`, issue: '3', revision: '0', b64: bytesToB64(await asset(`forms/${ref}.pdf`)) });
+    items.push({ form_ref: `${ref}-SIGNED`, title: `${title} (approved, signed)`, issue: '3', revision: '0', b64: bytesToB64(await asset(`forms/${ref}-SIGNED.pdf`)) });
   }
   return call('form_masters_seed', { items });
 }

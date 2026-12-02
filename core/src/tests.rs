@@ -140,6 +140,8 @@ fn full_month_and_tamper_detection() {
     let old = ok(&mut app, "record_get", json!({"id": g1["record_id"]}));
     assert_eq!(old["record"]["status"], "superseded");
     let f = make_pdf(&inbox, "f09_signed_scan.pdf", "wet signed");
+    let g3 = ok(&mut app, "record_save_generated", json!({"sim": sim, "rtype": "F07", "period": "2026-11", "date": "2026-12-01", "status": "signed", "b64": pdf}));
+    assert_eq!(g3["tasks_done"].as_array().unwrap().len(), 1, "issued on the signed form closes the F07 item");
     let s1 = ok(&mut app, "record_attach_signed", json!({"record_id": g2["record_id"], "path": f, "date": "2026-12-02"}));
     assert_eq!(s1["tasks_done"].as_array().unwrap().len(), 1, "F09 task closes when the signed copy is filed");
 
@@ -201,4 +203,70 @@ fn full_month_and_tamper_detection() {
     let st = ok(&mut app2, "app_state", json!({}));
     assert_eq!(st["root"].as_str().unwrap(), root.to_string_lossy());
     assert!(st["user"].is_null(), "a restarted app asks for sign-in");
+}
+
+#[test]
+fn tick_scan_no_sessions_and_reports() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("records");
+    let mut app = App::new(tmp.path().join("cfg"));
+    ok(&mut app, "setup_root", json!({"root": root.to_string_lossy(), "programme_start": "2026-10"}));
+    ok(&mut app, "create_first_admin", json!({"username": "shakirin", "full_name": "Mohamad Shakirin b Abdullah", "short_name": "Shakirin", "staff_id": "IPH081", "password": "Layang2026!"}));
+    let sim = "TRC4000-C172G-31";
+    let y = ok(&mut app, "tasks_year", json!({"sim": sim, "year": 2026}));
+    let tasks = y["tasks"].as_array().unwrap();
+    assert!(tasks.iter().all(|t| t["month"].as_str().unwrap() >= "2026-10"), "nothing before the programme start");
+    let wk = tasks.iter().find(|t| t["code"] == "WEEKLY" && t["month"] == "2026-11").unwrap()["id"].as_i64().unwrap();
+    // Tick without a scan, then attach the scan later.
+    assert!(err(&mut app, "task_tick", json!({"id": wk, "date": "2099-01-01"})).contains("future"));
+    ok(&mut app, "task_tick", json!({"id": wk, "date": "2026-11-02", "f09": {"work": "Weekly Check"}}));
+    let lines = ok(&mut app, "activities_list", json!({"sim": sim, "month": "2026-11"}));
+    assert_eq!(lines.as_array().unwrap().len(), 1);
+    let scan = tmp.path().join("scan.pdf");
+    fs::write(&scan, "%PDF-1.4 scan").unwrap();
+    let r = ok(&mut app, "task_attach_scan", json!({"id": wk, "path": scan.to_string_lossy()}));
+    assert!(r["record_id"].as_i64().unwrap() > 0);
+    assert!(err(&mut app, "task_attach_scan", json!({"id": wk, "path": scan.to_string_lossy()})).contains("already filed"));
+    let rec = ok(&mut app, "record_get", json!({"id": r["record_id"]}));
+    assert_eq!(rec["record"]["activity_date"], "2026-11-02", "scan takes the date the check was ticked");
+    // Attaching a scan to an open item closes it.
+    let mon = tasks.iter().find(|t| t["code"] == "MONTHLY" && t["month"] == "2026-11").unwrap()["id"].as_i64().unwrap();
+    ok(&mut app, "task_attach_scan", json!({"id": mon, "path": scan.to_string_lossy(), "date": "2026-11-30", "f09": {"work": "Monthly Check"}}));
+    // A month without simulator sessions.
+    let r = ok(&mut app, "month_no_sessions", json!({"sim": sim, "month": "2026-10", "on": true}));
+    assert_eq!(r["changed"], 3);
+    let rel = ok(&mut app, "reliability_get", json!({"sim": sim, "month": "2026-10"}));
+    assert_eq!(rel["saved"]["sessions"], 0);
+    let r = ok(&mut app, "month_no_sessions", json!({"sim": sim, "month": "2026-10", "on": false}));
+    assert_eq!(r["changed"], 3);
+    ok(&mut app, "month_no_sessions", json!({"sim": sim, "month": "2026-10", "on": true}));
+    // Report data and saving a report.
+    let d = ok(&mut app, "report_data", json!({"sims": [sim, "TRC5000-P2834-014"], "from": "2026-06", "to": "2027-05"}));
+    assert_eq!(d["sims"].as_array().unwrap().len(), 2);
+    assert_eq!(d["sims"][0]["no_sessions"].as_array().unwrap().len(), 1);
+    let pdf = base64::engine::general_purpose::STANDARD.encode(b"%PDF-1.7 dossier");
+    let s1 = ok(&mut app, "report_save", json!({"kind": "dossier", "title": "CAAM dossier 2026/27", "sims": [sim, "TRC5000-P2834-014"], "from": "2026-06", "to": "2027-05", "b64": pdf}));
+    let p = ok(&mut app, "record_path", json!({"id": s1["record_id"]}));
+    assert!(p["path"].as_str().unwrap().replace('\\', "/").contains("09_Reports_and_Dossiers/2027/"));
+    let rep = ok(&mut app, "integrity_check", json!({}));
+    assert_eq!(rep["report"]["ok"], true, "{}", rep["report"]);
+    assert_eq!(rep["report"]["unregistered"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn opens_v1_records_folder() {
+    // A records folder created by FRS 1.0 (schema 1) opens and gets the new column and table.
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("records");
+    {
+        let mut app = App::new(tmp.path().join("cfg"));
+        ok(&mut app, "setup_root", json!({"root": root.to_string_lossy()}));
+        let db = app.db.as_ref().unwrap();
+        db.execute_batch("DROP TABLE month_flags; CREATE TABLE t2 AS SELECT id,sim_id,code,period_key,title,form_ref,rtype,month,window_start,due_date,status,record_id,done_on,done_by,na_reason,updated_at FROM tasks; DROP TABLE tasks; ALTER TABLE t2 RENAME TO tasks; UPDATE meta SET v='1' WHERE k='schema_version';").unwrap();
+    }
+    let mut app = App::new(tmp.path().join("cfg"));
+    let st = ok(&mut app, "app_state", json!({}));
+    assert!(st["root"].is_string());
+    let v: String = app.db.as_ref().unwrap().query_row("SELECT v FROM meta WHERE k='schema_version'", [], |r| r.get(0)).unwrap();
+    assert_eq!(v, "2");
 }

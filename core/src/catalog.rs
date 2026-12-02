@@ -145,6 +145,7 @@ LAYOUT
       06_Navigation_Data_AIRAC\  AIRAC update evidence
       07_Manuals_TPM\            simulator-specific manuals
       08_Dossier\                FSTD dossier
+  09_Reports_and_Dossiers\    Annual FSTD reports and CAAM evaluation dossiers
   90_Audit_Packs\             Record sets exported for an audit
   00_System\                  FRS database and system logs (do not edit)
 

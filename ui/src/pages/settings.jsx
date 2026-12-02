@@ -1,12 +1,13 @@
 import { h } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { call, pick, openPath, autostart, isDesktop, bytesToB64, b64ToBytes } from '../api.js';
-import { useApp, useData, Err, Modal, Field, Input, Select, Pill, dmy, dmyhm } from '../ui.jsx';
+import { useApp, useData, Err, Modal, Field, Input, Select, Pill, dmy, dmyhm, baseName, todayIso } from '../ui.jsx';
+import { FORM_MASTERS, openRecord } from '../formsui.jsx';
 
 function Org({ data, reload }) {
   const { toast, isManager } = useApp();
   const [v, setV] = useState({ ...data.settings });
-  const keys = [['org_name', 'Organisation'], ['dept_name', 'Department'], ['ack_name', 'Acknowledged / reviewed by (name on forms)'], ['ack_title', 'Their title'], ['default_comment', 'Default F09 comment'], ['idle_lock_minutes', 'Lock after idle (minutes)'], ['backup_reminder_days', 'Remind to back up after (days)'], ['integrity_check_days', 'Remind to run integrity check after (days)'], ['programme_start', 'Checklist starts from (YYYY-MM)']];
+  const keys = [['org_name', 'Organisation'], ['dept_name', 'Department'], ['ack_name', 'Acknowledged / reviewed by (name on forms)'], ['ack_title', 'Their title'], ['default_comment', 'Default F09 comment'], ['idle_lock_minutes', 'Lock after idle (minutes)'], ['backup_reminder_days', 'Remind to back up after (days)'], ['integrity_check_days', 'Remind to run integrity check after (days)'], ['programme_start', 'Checklist starts from (YYYY-MM)'], ['org_address', 'Address (dossier)'], ['org_phone', 'Phone (dossier)'], ['org_email', 'Email (dossier)']];
   return (
     <div class="sheet pad">
       <div class="form">
@@ -107,8 +108,6 @@ function Users() {
 function Me() {
   const { toast, user, onState } = useApp();
   const [f, setF] = useState({ old: '', new: '', new2: '' });
-  const [sig, setSig] = useState(null);
-  useEffect(() => { call('user_signature_b64', {}).then((r) => setSig(r.b64)).catch(() => {}); }, []);
   return (
     <div class="split">
       <div class="sheet pad">
@@ -119,16 +118,6 @@ function Me() {
           <Field label="Repeat"><input class="i" type="password" value={f.new2} onInput={(e) => setF({ ...f, new2: e.currentTarget.value })} /></Field>
         </div>
         <button class="btn primary" style={{ marginTop: 12 }} onClick={async () => { try { if (f.new !== f.new2) throw new Error('The two new passwords are different'); onState(await call('change_password', { old: f.old, new: f.new })); toast('Password changed'); setF({ old: '', new: '', new2: '' }); } catch (e) { toast(e.message, true); } }}>Change password</button>
-      </div>
-      <div class="sheet pad">
-        <h3 style={{ marginTop: 0 }}>Signature image</h3>
-        <p class="small muted">A PNG of your signature (transparent background is best). It is placed on forms you sign electronically, after you re-enter your password.</p>
-        {sig ? <img src={`data:image/png;base64,${sig}`} alt="Your signature" style={{ maxWidth: 260, maxHeight: 90, border: '1px solid var(--line)', padding: 6, background: '#fff' }} /> : <p class="small">None yet.</p>}
-        <div><button class="btn" style={{ marginTop: 10 }} onClick={async () => {
-          const p = await pick({ title: 'Signature image (PNG)', filters: [{ name: 'PNG', extensions: ['png'] }] });
-          if (!p) return;
-          try { const fb = await call('file_b64', { path: Array.isArray(p) ? p[0] : p }); await call('user_set_signature', { png_b64: fb.b64 }); setSig(fb.b64); toast('Signature image saved'); } catch (e) { toast(e.message, true); }
-        }}>Choose PNG…</button></div>
       </div>
     </div>
   );
@@ -152,16 +141,79 @@ function System({ data }) {
   );
 }
 
+
+function ReplaceForm({ docNo, title, current, onClose, onDone }) {
+  const { toast } = useApp();
+  const [f, setF] = useState({ issue: current?.issue || '3', revision: current?.revision || '0', effective: todayIso(), notes: '' });
+  const [path, setPath] = useState('');
+  const [err, setErr] = useState('');
+  const signed = docNo.endsWith('-SIGNED');
+  return (
+    <Modal title={`Replace ${signed ? 'signed' : 'blank'} form ${docNo.replace('-SIGNED', '')}`} sub="The current version is kept on file as Superseded. FRS uses the new one from now on." onClose={onClose}
+      footer={[<button class="btn" onClick={onClose}>Cancel</button>, <button class="btn primary" onClick={async () => {
+        try {
+          if (!path) throw new Error('Choose the PDF of the new form');
+          if (signed && !f.notes.trim()) throw new Error('Say who signed this form (for example: Checked by ..., Acknowledged by ...)');
+          await call('doc_add', { category: 'FORM', doc_no: docNo, title, issue: f.issue, revision: f.revision, effective: f.effective, applies_to: 'ALL', status: 'current', notes: f.notes, path, supersede_id: current?.id });
+          toast(`${docNo} replaced`);
+          onDone();
+          onClose();
+        } catch (e) { setErr(e.message); }
+      }}>Use this form</button>]}>
+      <Err msg={err} />
+      <div class="form">
+        <Field label="New form (PDF)" full><div class="row"><button class="btn" onClick={async () => { const p = await pick({ title: 'Form PDF', filters: [{ name: 'PDF', extensions: ['pdf'] }] }); if (p) setPath(Array.isArray(p) ? p[0] : p); }}>Choose PDF…</button><span class="small muted">{path ? baseName(path) : 'None'}</span></div></Field>
+        <Field label="Issue"><Input value={f.issue} onInput={(v) => setF({ ...f, issue: v })} /></Field>
+        <Field label="Revision"><Input value={f.revision} onInput={(v) => setF({ ...f, revision: v })} /></Field>
+        <Field label="Effective"><input class="i" type="date" value={f.effective} onChange={(e) => setF({ ...f, effective: e.currentTarget.value })} /></Field>
+        <Field label={signed ? 'Signed by (who is on this form)' : 'Note'} full><Input value={f.notes} onInput={(v) => setF({ ...f, notes: v })} placeholder={signed ? 'Checked by Mohamad Shakirin; Acknowledged by Capt. Norzi Azman (CFI)' : ''} /></Field>
+      </div>
+      <p class="small muted">Keep the same layout as the current form so FRS fills it in the right places. FRS warns you on the first fill of a new form so you can check it.</p>
+    </Modal>
+  );
+}
+
+function Forms() {
+  const { toast, isManager } = useApp();
+  const { data, reload } = useData('docs_list', { category: 'FORM' });
+  const [rep, setRep] = useState(null);
+  const cur = (no) => (data || []).find((d) => d.doc_no === no && d.status === 'current');
+  const hist = (no) => (data || []).filter((d) => d.doc_no === no && d.status === 'superseded');
+  return (
+    <div>
+      <p class="muted">FRS fills these four forms. <b>Signed</b> is the approved form with the signatures and stamp already on it (approved by CFI, HoT, Safety, Quality and GGM); forms issued on it are official at once. <b>Blank</b> is for wet signatures. When a signatory changes, replace the signed form here.</p>
+      <div class="tablewrap"><table class="log"><thead><tr><th>Form</th><th>Version</th><th>Current file</th><th>Added</th><th>Signed by / note</th><th>Earlier versions</th><th /></tr></thead><tbody>
+        {FORM_MASTERS.flatMap(([ref, title]) => [[`${ref}-SIGNED`, `${title} (approved, signed)`, 'Signed'], [ref, `${title} (blank)`, 'Blank']]).map(([no, title, kind]) => {
+          const c = cur(no);
+          return (
+            <tr>
+              <td><b>{no.replace('-SIGNED', '')}</b> <Pill kind={kind === 'Signed' ? 'bronze' : 'off'}>{kind}</Pill><div class="small muted">{title.replace(/ \((approved, signed|blank)\)/, '')}</div></td>
+              <td class="small nowrap">{c ? `Issue ${c.issue || '-'} Rev ${c.revision || '-'}` : <Pill kind="warn">Missing</Pill>}</td>
+              <td>{c && <button class="btn ghost sm" onClick={() => openRecord(c.record_id, toast)}>Open</button>}</td>
+              <td class="small nowrap">{c ? `${dmy(c.created_at)} · ${c.created_by}` : ''}</td>
+              <td class="small">{c?.notes && c.notes !== 'Built-in master' ? c.notes : kind === 'Signed' && c ? 'Mohamad Shakirin / Capt. Norzi Azman (as supplied)' : ''}</td>
+              <td class="small">{hist(no).length || ''}</td>
+              <td class="right">{isManager && <button class="btn sm" onClick={() => setRep({ no, title, c })}>Replace…</button>}</td>
+            </tr>
+          );
+        })}
+      </tbody></table></div>
+      {rep && <ReplaceForm docNo={rep.no} title={rep.title} current={rep.c} onClose={() => setRep(null)} onDone={reload} />}
+    </div>
+  );
+}
+
 export default function Settings() {
-  const [tab, setTab] = useState('org');
+  const [tab, setTab] = useState('sims');
   const { data, reload, error } = useData('settings_get', {});
-  const TABS = [['org', 'Organisation'], ['sims', 'Simulators'], ['prog', 'Maintenance programme'], ['users', 'Users'], ['me', 'My account'], ['sys', 'System']];
+  const TABS = [['sims', 'Simulators'], ['forms', 'Forms & signatures'], ['org', 'Organisation & dossier'], ['users', 'Users'], ['me', 'My account'], ['prog', 'Checklist programme'], ['sys', 'System']];
   return (
     <div class="page">
       <div class="head"><div><h1>Settings</h1><p>Changes are written to the audit trail. Only the Simulator Manager can change the programme, simulators and users.</p></div></div>
       <div class="seg" style={{ marginBottom: 16 }}>{TABS.map(([k, t]) => <button class={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{t}</button>)}</div>
       <Err msg={error} />
       {data && tab === 'org' && <Org data={data} reload={reload} />}
+      {tab === 'forms' && <Forms />}
       {data && tab === 'sims' && <Sims data={data} reload={reload} />}
       {data && tab === 'prog' && <Programme data={data} reload={reload} />}
       {tab === 'users' && <Users />}

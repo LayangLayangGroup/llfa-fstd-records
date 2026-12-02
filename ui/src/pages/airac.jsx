@@ -54,24 +54,28 @@ export function AiracModal({ sim, task, onClose, onDone }) {
   );
 }
 
-export default function Airac() {
+export default function Airac({ embedded, sim: simProp, onChanged }) {
   const { sims, toast } = useApp();
   const { data, reload, error } = useData('airac_info', {});
   const [modal, setModal] = useState(null);
+  const done = () => { reload(); onChanged?.(); };
+  const bySim = (data?.by_sim || []).filter((s) => !simProp || s.sim_id === simProp);
+  const hist = (data?.history || []).filter((a) => !simProp || a.sim_id === simProp);
   return (
-    <div class="page">
-      <div class="head">
-        <div><h1>AIRAC navigation data</h1><p>Cycles change every 28 days. Record each update on each simulator; the checklist opens 7 days before the effective date.</p></div>
+    <div class={embedded ? '' : 'page'}>
+      <div class={embedded ? 'tabhead' : 'head'}>
+        <div>{embedded ? <h2 style={{ margin: 0 }}>AIRAC navigation data</h2> : <h1>AIRAC navigation data</h1>}<p class="small muted" style={{ margin: '2px 0 0' }}>Cycles change every 28 days. Record each Navigraph update; the item opens 7 days before the effective date.</p></div>
+        {simProp && <button class="btn primary" onClick={() => setModal(simProp)}>Record update</button>}
       </div>
       <Err msg={error} />
       {data && (
         <>
-          <div class="split">
-            {data.by_sim.map((s) => {
+          <div class={simProp ? '' : 'split'}>
+            {bySim.map((s) => {
               const ok = s.last_cycle === data.current.cycle;
               return (
                 <section class="annun">
-                  <div class="title"><b>{s.sim_id}</b><span>{sims.find((x) => x.id === s.sim_id)?.short}</span><button class="go-link" onClick={() => setModal(s.sim_id)}>Record update</button></div>
+                  <div class="title"><b>{s.sim_id}</b><span>{sims.find((x) => x.id === s.sim_id)?.short}</span>{!simProp && <button class="go-link" onClick={() => setModal(s.sim_id)}>Record update</button>}</div>
                   <div class="cells">
                     <div class={`cell big ${ok ? 'go' : 'caution'}`}>AIRAC {data.current.cycle}<small>{ok ? `Loaded ${dmy(s.last_installed)}` : 'Not recorded as loaded'}</small></div>
                     <div class="cell info">Last loaded<small>{s.last_cycle || 'None'}</small></div>
@@ -81,19 +85,19 @@ export default function Airac() {
               );
             })}
           </div>
-          <h2>Upcoming cycles</h2>
+          <h3>Coming cycles</h3>
           <div class="tablewrap"><table class="log"><thead><tr><th>Cycle</th><th>Effective</th></tr></thead><tbody>
             <tr><td><b>{data.current.cycle}</b> <span class="small muted">in force</span></td><td>{dmy(data.current.effective)}</td></tr>
-            {data.upcoming.map((c) => <tr><td>{c.cycle}</td><td>{dmy(c.effective)}</td></tr>)}
+            {data.upcoming.slice(0, 4).map((c) => <tr><td>{c.cycle}</td><td>{dmy(c.effective)}</td></tr>)}
           </tbody></table></div>
-          <h2>Update history</h2>
-          <div class="tablewrap"><table class="log"><thead><tr><th>Simulator</th><th>Cycle</th><th>Effective</th><th>Loaded</th><th>By</th><th>Notes</th><th>Evidence</th></tr></thead><tbody>
-            {data.history.length === 0 && <tr><td colSpan={7} class="empty">No AIRAC updates recorded yet.</td></tr>}
-            {data.history.map((a) => <tr><td>{a.sim_id}</td><td>{a.cycle}</td><td>{dmy(a.effective)}</td><td>{dmy(a.installed_on)}</td><td>{a.created_by}</td><td class="small">{a.notes}</td><td>{a.record_id ? <button class="btn ghost sm" onClick={() => openRecord(a.record_id, toast)}>{rid(a.record_id)}</button> : <span class="muted small">-</span>}</td></tr>)}
+          <h3>Update history</h3>
+          <div class="tablewrap"><table class="log"><thead><tr>{!simProp && <th>Simulator</th>}<th>Cycle</th><th>Effective</th><th>Loaded</th><th>By</th><th>Notes</th><th>Evidence</th></tr></thead><tbody>
+            {hist.length === 0 && <tr><td colSpan={7} class="empty">No AIRAC updates recorded yet.</td></tr>}
+            {hist.map((a) => <tr>{!simProp && <td>{a.sim_id}</td>}<td>{a.cycle}</td><td>{dmy(a.effective)}</td><td>{dmy(a.installed_on)}</td><td>{a.created_by}</td><td class="small">{a.notes}</td><td>{a.record_id ? <button class="btn ghost sm" onClick={() => openRecord(a.record_id, toast)}>{rid(a.record_id)}</button> : <span class="muted small">-</span>}</td></tr>)}
           </tbody></table></div>
         </>
       )}
-      {modal && <AiracModal sim={modal} onClose={() => setModal(null)} onDone={reload} />}
+      {modal && <AiracModal sim={modal} onClose={() => setModal(null)} onDone={done} />}
     </div>
   );
 }

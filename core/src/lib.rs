@@ -8,6 +8,7 @@ pub mod catalog;
 pub mod dates;
 pub mod db;
 pub mod ops;
+pub mod ops2;
 pub mod tasks;
 pub mod vault;
 
@@ -335,6 +336,7 @@ impl App {
             fs::create_dir_all(root.join("01_Organisation").join(sub)).map_err(e)?;
         }
         fs::create_dir_all(root.join("90_Audit_Packs")).map_err(e)?;
+        fs::create_dir_all(root.join("09_Reports_and_Dossiers")).map_err(e)?;
         self.open_db(&root)?;
         let db = self.db()?;
         for sim in catalog::default_sims() {
@@ -583,7 +585,10 @@ impl App {
 
     fn settings_set(&mut self, a: &Value) -> R<Value> {
         let vals = a.get("values").and_then(|v| v.as_object()).ok_or("Missing values")?.clone();
-        const ALLOWED: &[&str] = &["org_name", "dept_name", "ack_name", "ack_title", "checked_title", "idle_lock_minutes", "backup_reminder_days", "integrity_check_days", "default_comment", "programme_start", "backup_dest"];
+        const ALLOWED: &[&str] = &[
+            "org_name", "dept_name", "ack_name", "ack_title", "checked_title", "idle_lock_minutes", "backup_reminder_days", "integrity_check_days",
+            "default_comment", "programme_start", "backup_dest", "org_address", "org_phone", "org_email", "dossier_people", "dossier_agenda", "dossier_findings",
+        ];
         for (k, v) in &vals {
             if !ALLOWED.contains(&k.as_str()) {
                 return Err(format!("Unknown setting: {k}"));

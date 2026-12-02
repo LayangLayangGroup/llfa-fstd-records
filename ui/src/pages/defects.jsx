@@ -2,7 +2,8 @@ import { h } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { call } from '../api.js';
 import { genF08 } from '../forms.js';
-import { useApp, useData, Err, Modal, Field, Input, Area, Select, SimSwitch, Pill, RecStatus, dmy, dmyhm, rid, todayIso, simShort } from '../ui.jsx';
+import { useApp, useData, Err, Modal, Field, Input, Area, Select, SimSwitch, Pill, RecStatus, dmy, dmyhm, rid, todayIso, simShort, monthName } from '../ui.jsx';
+import { F08AModal, FormRecords } from './month.jsx';
 import { GenerateFooter, getMaster, saveGenerated, sealInfo, attachSigned, openRecord } from '../formsui.jsx';
 
 const SEV = { S: 'Severe', M: 'Moderate', m: 'Minor' };
@@ -10,8 +11,9 @@ const IMPACT = { G: ['warn', 'Grounded'], L: ['caution', 'Limitation'], N: ['off
 const STATUS = { O: ['caution', 'Open'], C: ['go', 'Closed'], D: ['info', 'Deferred'] };
 const nowLocal = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
 
-function RaiseModal({ onClose, onDone }) {
-  const { sims, sim, toast, user } = useApp();
+function RaiseModal({ onClose, onDone, simFixed }) {
+  const { sims, sim: ctxSim, toast, user } = useApp();
+  const sim = simFixed || ctxSim;
   const [f, setF] = useState({ sim, raised_at: nowLocal(), reported_by: '', source: 'Flight Session', severity: 'M', impact: 'N', description: '', system: '', caam_required: false });
   const [err, setErr] = useState('');
   const set = (k) => (v) => setF({ ...f, [k]: v });
@@ -112,7 +114,7 @@ function DefectModal({ id, onClose, onChanged }) {
       {data.records.filter((r) => r.status !== 'superseded').map((r) => (
         <div class="row small" style={{ padding: '4px 0' }}>
           <button class="btn ghost sm" onClick={() => openRecord(r.id, toast)}>{rid(r.id)}</button><span>{r.title}</span><RecStatus r={r} />
-          {r.kind === 'generated' && !r.signed_copy && <button class="btn sm" onClick={() => attachSigned(r, toast, reload)}>Attach signed copy</button>}
+          {r.kind === 'generated' && ['draft', 'e_signed'].includes(r.status) && !r.signed_copy && <button class="btn sm" onClick={() => attachSigned(r, toast, reload)}>Attach signed scan</button>}
         </div>
       ))}
       <details style={{ marginTop: 12 }}><summary class="small muted">History ({data.events.length} entries)</summary>
@@ -131,41 +133,56 @@ function F08Gen({ d, simRow, onClose, onDone }) {
   const [busy, setBusy] = useState(false);
   return (
     <Modal title={`Generate F08 for ${d.id}`} sub="Fills the LLFA Defect Log Form with what is recorded now" onClose={onClose}
-      footer={<GenerateFooter onClose={onClose} busy={busy} setBusy={setBusy} setErr={setErr} purpose={`F08 ${d.id}`}
-        build={async (esign) => genF08({ ...(await sealInfo()), master: (await getMaster('LLFA-SIM-F08')).bytes, simShort: simRow?.short, defect: d, esign: esign && { ...esign, role: 'released by' } })}
-        save={async (bytes, status) => { const id = await saveGenerated({ sim: d.sim_id, rtype: 'F08', period: (d.raised_at || '').slice(0, 7), title: `Defect Log ${d.id}`, bytes, status, linked_entity: 'defect', linked_id: d.id }); toast(`F08 saved as ${rid(id)}`); onDone(); }} />}>
+      footer={<GenerateFooter formRef="LLFA-SIM-F08" onClose={onClose} busy={busy} setBusy={setBusy} setErr={setErr}
+        build={async ({ signed }) => { const m = await getMaster('LLFA-SIM-F08', signed); return genF08({ ...(await sealInfo()), master: m.bytes, signed: m.signed, masterRef: m.docNo, simShort: simRow?.short, defect: d }); }}
+        save={async (bytes, status) => { const id = await saveGenerated({ sim: d.sim_id, rtype: 'F08', period: (d.raised_at || '').slice(0, 7), title: `Defect Log ${d.id}`, bytes, status, linked_entity: 'defect', linked_id: d.id }); toast(`F08 ${status === 'signed' ? 'issued' : 'saved'} as ${rid(id)}`); onDone(); }} />}>
       <Err msg={err} />
-      <p>Status now: <b>{STATUS[d.status][1]}</b>. {d.status !== 'C' && 'You can generate it again after the defect is closed; earlier unsigned versions are kept as superseded.'}</p>
+      <p>Status now: <b>{STATUS[d.status][1]}</b>. {d.status !== 'C' ? 'Issue it again after the defect is closed; the earlier version is kept as superseded.' : 'The signed form carries the approved Released By signature and stamp.'}</p>
     </Modal>
   );
 }
 
-export default function Defects({ params }) {
+export default function Defects({ params = {}, embedded, sim: simProp, month, onChanged }) {
   const { sims } = useApp();
-  const [sim, setSim] = useState('');
+  const [simSel, setSim] = useState('');
+  const sim = simProp || simSel;
   const [status, setStatus] = useState('all');
   const { data, reload, error } = useData('defects_list', { sim, status });
   const [open, setOpen] = useState(params.open || null);
   const [raise, setRaise] = useState(false);
+  const [reg, setReg] = useState(false);
+  const [regKey, setRegKey] = useState(0);
+  const simRow = sims.find((s) => s.id === sim);
+  const changed = () => { reload(); onChanged?.(); };
   return (
-    <div class="page">
-      <div class="head">
-        <div><h1>Defects</h1><p>One F08 per defect, through Open, Corrective action and Close. IDs run D-YYYY-NNN and are never reused.</p></div>
-        <div class="tools">
-          <SimSwitch sims={sims} value={sim} onChange={setSim} allowAll />
-          <div class="seg">{[['all', 'All'], ['open', 'Open & deferred'], ['C', 'Closed']].map(([k, t]) => <button class={status === k ? 'on' : ''} onClick={() => setStatus(k)}>{t}</button>)}</div>
-          <button class="btn primary" onClick={() => setRaise(true)}>Raise defect</button>
+    <div class={embedded ? '' : 'page'}>
+      {embedded ? (
+        <div class="tabhead">
+          <div><h2 style={{ margin: 0 }}>Defects (F08) and register (F08A)</h2><p class="small muted" style={{ margin: '2px 0 0' }}>One F08 per defect: Open, Corrective action, Close. IDs run D-YYYY-NNN and are never reused.</p></div>
+          <div class="row">
+            <div class="seg">{[['all', 'All'], ['open', 'Open'], ['C', 'Closed']].map(([k, t]) => <button class={status === k ? 'on' : ''} onClick={() => setStatus(k)}>{t}</button>)}</div>
+            <button class="btn primary" onClick={() => setRaise(true)}>Raise defect</button>
+          </div>
         </div>
-      </div>
+      ) : (
+        <div class="head">
+          <div><h1>Defects</h1><p>One F08 per defect, through Open, Corrective action and Close. IDs run D-YYYY-NNN and are never reused.</p></div>
+          <div class="tools">
+            <SimSwitch sims={sims} value={simSel} onChange={setSim} allowAll />
+            <div class="seg">{[['all', 'All'], ['open', 'Open & deferred'], ['C', 'Closed']].map(([k, t]) => <button class={status === k ? 'on' : ''} onClick={() => setStatus(k)}>{t}</button>)}</div>
+            <button class="btn primary" onClick={() => setRaise(true)}>Raise defect</button>
+          </div>
+        </div>
+      )}
       <Err msg={error} />
       <div class="tablewrap">
         <table class="log">
-          <thead><tr><th>Defect ID</th><th>Simulator</th><th>Raised</th><th>Description</th><th>Severity</th><th>Impact</th><th>CAAM</th><th>Downtime</th><th>Status</th></tr></thead>
+          <thead><tr><th>Defect ID</th>{!embedded && <th>Simulator</th>}<th>Raised</th><th>Description</th><th>Severity</th><th>Impact</th><th>CAAM</th><th>Downtime</th><th>Status</th></tr></thead>
           <tbody>
             {data?.length === 0 && <tr><td colSpan={9} class="empty">No defects recorded. Raise one as soon as a fault is found, however small.</td></tr>}
             {data?.map((d) => (
               <tr class="click" onClick={() => setOpen(d.id)}>
-                <td class="nowrap"><b>{d.id}</b></td><td>{simShort(d.sim_id)}</td><td class="nowrap small">{dmy(d.raised_at)}</td><td>{d.description}</td><td>{SEV[d.severity]}</td>
+                <td class="nowrap"><b>{d.id}</b></td>{!embedded && <td>{simShort(d.sim_id)}</td>}<td class="nowrap small">{dmy(d.raised_at)}</td><td>{d.description}</td><td>{SEV[d.severity]}</td>
                 <td><Pill kind={IMPACT[d.impact][0]}>{IMPACT[d.impact][1]}</Pill></td>
                 <td>{d.caam_required ? (d.caam_ref ? 'Notified' : <Pill kind="warn">Pending</Pill>) : 'No'}</td>
                 <td class="num">{d.downtime_h != null ? `${d.downtime_h} h` : ''}</td>
@@ -175,8 +192,18 @@ export default function Defects({ params }) {
           </tbody>
         </table>
       </div>
-      {raise && <RaiseModal onClose={() => setRaise(false)} onDone={(id) => { reload(); setOpen(id); }} />}
-      {open && <DefectModal id={open} onClose={() => setOpen(null)} onChanged={reload} />}
+      {embedded && month && simRow && (
+        <>
+          <div class="tabhead" style={{ marginTop: 22 }}>
+            <div><h3 style={{ margin: 0 }}>Master Defect Register (F08A) · {monthName(month)}</h3><p class="small muted" style={{ margin: '2px 0 0' }}>Issue it every month, even with no defects.</p></div>
+            <button class="btn primary" onClick={() => setReg(true)}>Generate F08A</button>
+          </div>
+          <FormRecords key={`f08a-${month}-${regKey}`} sim={sim} month={month} rtype="F08A" onChanged={onChanged} />
+        </>
+      )}
+      {raise && <RaiseModal simFixed={simProp} onClose={() => setRaise(false)} onDone={(id) => { changed(); setOpen(id); }} />}
+      {open && <DefectModal id={open} onClose={() => setOpen(null)} onChanged={changed} />}
+      {reg && simRow && <F08AModal sim={simRow} month={month} onClose={() => setReg(false)} onDone={() => { setRegKey((x) => x + 1); onChanged?.(); }} />}
     </div>
   );
 }

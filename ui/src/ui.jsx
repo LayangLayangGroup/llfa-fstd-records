@@ -114,6 +114,7 @@ const REC_STATUS = {
 };
 export function RecStatus({ r }) {
   if (r.kind === 'generated' && r.signed_copy) return <Pill kind="go">Signed copy filed</Pill>;
+  if (r.kind === 'generated' && r.status === 'official') return <Pill kind="go">Issued on signed form</Pill>;
   if (r.signed_of) return <Pill kind="go">Signed copy</Pill>;
   const [k, t] = REC_STATUS[r.status] || ['off', r.status];
   return <Pill kind={k}>{t}</Pill>;

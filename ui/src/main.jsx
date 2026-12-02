@@ -4,11 +4,8 @@ import { call, pick, notify, isDesktop } from './api.js';
 import { seedFormMasters } from './formsui.jsx';
 import { Ctx, Err, Field, Input, todayIso } from './ui.jsx';
 import Dashboard from './pages/dashboard.jsx';
-import Month from './pages/month.jsx';
-import Defects from './pages/defects.jsx';
-import Reliability from './pages/reliability.jsx';
-import Qtg from './pages/qtg.jsx';
-import Airac from './pages/airac.jsx';
+import SimWorkspace, { TAB_FOR_CODE } from './pages/sim.jsx';
+import Reports from './pages/reports.jsx';
 import Library from './pages/library.jsx';
 import Explorer from './pages/explorer.jsx';
 import Audit from './pages/audit.jsx';
@@ -17,13 +14,20 @@ import Settings from './pages/settings.jsx';
 import Help from './pages/help.jsx';
 import './style.css';
 
-const NAV = [
-  ['Daily work', [['dashboard', 'Dashboard'], ['month', 'Monthly records'], ['defects', 'Defects'], ['reliability', 'Reliability (F07)']]],
-  ['Qualification', [['qtg', 'QTG'], ['airac', 'AIRAC'], ['library', 'Document library']]],
-  ['Records & audit', [['explorer', 'Records explorer'], ['audit', 'Audit & integrity'], ['backup', 'Backup']]],
-  ['System', [['settings', 'Settings'], ['help', 'How to use FRS']]],
-];
-const PAGES = { dashboard: Dashboard, month: Month, defects: Defects, reliability: Reliability, qtg: Qtg, airac: Airac, library: Library, explorer: Explorer, audit: Audit, backup: Backup, settings: Settings, help: Help };
+const DEPT = [['reports', 'Annual report & dossier'], ['library', 'Document library'], ['explorer', 'Records explorer'], ['audit', 'Audit & integrity'], ['backup', 'Backup']];
+const SYS = [['settings', 'Settings'], ['help', 'How to use FRS']];
+const PAGES = { dashboard: Dashboard, sim: SimWorkspace, reports: Reports, library: Library, explorer: Explorer, audit: Audit, backup: Backup, settings: Settings, help: Help };
+
+export function Brand({ light }) {
+  return (
+    <div class={`brandmark ${light ? 'light' : ''}`}>
+      <img src="img/llfa_logo.png" alt="" />
+      <div>
+        <span class="wordmark">Layang Layang<br />Flying Academy</span>
+      </div>
+    </div>
+  );
+}
 
 function Gate({ state, onState }) {
   const [step, setStep] = useState(!state.root ? 'folder' : !state.has_users ? 'admin' : 'login');
@@ -51,7 +55,7 @@ function Gate({ state, onState }) {
     <div class="gate">
       <div class="side">
         <div>
-          <img class="bird" src="img/llfa_logo_white.png" alt="Layang Layang Flying Academy" />
+          <Brand light />
           <h1>FSTD Records System</h1>
           <p>Simulator Department, Layang Layang Flying Academy. Monthly checks, defects, reliability, QTG and AIRAC records for the qualified FNPT II devices, kept sealed and ready for audit.</p>
           <div class="sims">
@@ -141,7 +145,7 @@ function ChangePassword({ onState, forced }) {
   const [err, setErr] = useState('');
   return (
     <div class="gate">
-      <div class="side"><div><img class="bird" src="img/llfa_logo_white.png" alt="" /><h1>Set your own password</h1><p>{forced ? 'Your password was set by the Simulator Manager. Choose your own before you continue.' : ''}</p></div></div>
+      <div class="side"><div><Brand light /><h1>Set your own password</h1><p>{forced ? 'Your password was set by the Simulator Manager. Choose your own before you continue.' : ''}</p></div></div>
       <div class="form-side"><div class="card">
         <h2>Change password</h2>
         <Err msg={err} />
@@ -178,10 +182,10 @@ function Shell({ state, onState }) {
     setRoute({ page, params });
     document.querySelector('.main')?.scrollTo(0, 0);
   }, []);
-  const go = useCallback((target) => {
-    const [kind, a, b] = String(target || '').split(':');
-    if (kind === 'month') { setSim(a); nav('month', { month: b }); }
-    else if (kind === 'defect') nav('defects', { open: a });
+  const go = useCallback((target, sim) => {
+    const [kind, a, b, c] = String(target || '').split(':');
+    if (kind === 'month') nav('sim', { sim: a, month: b, tab: TAB_FOR_CODE[c] || 'overview' });
+    else if (kind === 'defect') nav('sim', { sim, tab: 'defects' });
     else if (kind === 'record') nav('explorer', { open: Number(a) });
     else if (kind === 'integrity') nav('audit');
     else if (PAGES[kind]) nav(kind);
@@ -196,6 +200,8 @@ function Shell({ state, onState }) {
     } catch {}
   }, []);
   useEffect(() => {
+    // Keeps the four form masters (blank and approved signed) in the library.
+    if (state.user?.role === 'manager') seedFormMasters().catch(() => {});
     refreshAlerts(true);
     const t = setInterval(() => refreshAlerts(false), 30 * 60 * 1000);
     return () => clearInterval(t);
@@ -218,23 +224,22 @@ function Shell({ state, onState }) {
     <Ctx.Provider value={ctx}>
       <div class="shell">
         <aside class="rail">
-          <div class="brand">
-            <img src="img/llfa_logo_white.png" alt="" />
-            <div><b>FSTD Records</b><span>LLFA Simulator Department</span></div>
-          </div>
+          <div class="brand"><Brand /><div class="appname">FSTD Records System<span>Simulator Department</span></div></div>
           <nav aria-label="Main">
-            {NAV.map(([g, items]) => (
-              <div>
-                <div class="group">{g}</div>
-                {items.map(([k, t]) => (
-                  <button class={`nav ${route.page === k ? 'on' : ''}`} onClick={() => nav(k)} aria-current={route.page === k ? 'page' : undefined}>
-                    {t}
-                    {k === 'dashboard' && alertCount.red > 0 && <span class="badge">{alertCount.red}</span>}
-                    {k === 'dashboard' && !alertCount.red && alertCount.amber > 0 && <span class="badge amber">{alertCount.amber}</span>}
-                  </button>
-                ))}
-              </div>
+            <button class={`nav ${route.page === 'dashboard' ? 'on' : ''}`} onClick={() => nav('dashboard')}>Dashboard
+              {alertCount.red > 0 && <span class="badge">{alertCount.red}</span>}
+              {!alertCount.red && alertCount.amber > 0 && <span class="badge amber">{alertCount.amber}</span>}
+            </button>
+            <div class="group">Simulators</div>
+            {state.sims.map((s) => (
+              <button class={`nav simnav ${route.page === 'sim' && (route.params.sim || state.sims[0].id) === s.id ? 'on' : ''}`} onClick={() => nav('sim', { sim: s.id })}>
+                <span><b>{s.id.split('-')[0]}</b> {s.short}<small>{s.id}</small></span>
+              </button>
             ))}
+            <div class="group">Department</div>
+            {DEPT.map(([k, t]) => <button class={`nav ${route.page === k ? 'on' : ''}`} onClick={() => nav(k)}>{t}</button>)}
+            <div class="group">System</div>
+            {SYS.map(([k, t]) => <button class={`nav ${route.page === k ? 'on' : ''}`} onClick={() => nav(k)}>{t}</button>)}
           </nav>
           <div class="me">
             <b>{state.user.full_name}</b>

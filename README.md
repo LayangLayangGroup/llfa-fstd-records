@@ -3,6 +3,15 @@
 Desktop records system for the Simulator Department of Layang Layang Flying Academy
 (TRC5000-P2834-014 MEP and TRC4000-C172G-31 SEP, FNPT II). Exclusively for LLFA.
 
+## What's new in 1.1
+- One workspace per simulator, with a tab per form and a year view (green done, amber open, red overdue).
+- Hand-filled forms (F01-F04, F06, subjective test) are ticked done; the scan can be uploaded now or later.
+- "No sim sessions this month" closes Flight Logger, F04 and F06 as N/A and records a zero-hour F07.
+- F07, F08, F08A and F09 are issued on the approved signed form masters (replaceable in Settings -> Forms & signatures).
+- QTG laid out by quarter with the test plan from the QRT profile and each test's result.
+- Annual FSTD report and CAAM recurrent evaluation dossier, filed in 09_Reports_and_Dossiers.
+- Real LLFA logo and Corsiva wordmark.
+
 ## What it does
 - Creates one records folder with a sub-folder per simulator (certificates, monthly records,
   defects, QTG, configuration control, AIRAC, manuals, dossier) and a department library.
@@ -39,6 +48,6 @@ Locally: `cargo test --manifest-path core/Cargo.toml`, `cd ui && npm ci && node 
 `npm ci && npx tauri build`.
 
 ## Status
-v1.0.0. Validate against the department's procedure (technical note, e.g. LLFA-SIM-TN-06)
+v1.1.0. Validate against the department's procedure (technical note, e.g. LLFA-SIM-TN-06)
 and add FRS to the FSTD Manual / Quality Manual before relying on it for credited records.
 The wet-signed scans remain the official copies.

@@ -5,7 +5,8 @@ import { call, pick, b64ToBytes } from '../api.js';
 import { parseFlightLogger, composeRemarks, hmToHours, hoursToHm } from '../flightlogger.js';
 import { genF07, reliabilityFigures } from '../forms.js';
 import { useApp, useData, Err, Modal, Field, Input, Area, SimSwitch, MonthStepper, RecStatus, Pill, dmy, rid, monthName, baseName } from '../ui.jsx';
-import { GenerateFooter, getMaster, saveGenerated, sealInfo, attachSigned, openRecord } from '../formsui.jsx';
+import { GenerateFooter, getMaster, saveGenerated, sealInfo, openRecord } from '../formsui.jsx';
+import { FormRecords } from './month.jsx';
 
 pdfjs.GlobalWorkerOptions.workerSrc = 'pdf.worker.min.js';
 
@@ -20,9 +21,10 @@ const parseHours = (s) => {
 };
 const pctTxt = (v) => (v == null ? '-' : `${v.toFixed(Math.abs(v - Math.round(v)) < 0.05 ? 0 : 1)}%`);
 
-export default function Reliability({ params }) {
-  const { sims, sim, setSim, toast, user, today } = useApp();
-  const [month, setMonth] = useState(params.month || today.slice(0, 7));
+export default function Reliability({ params = {}, embedded, sim: simProp, month: monthProp, onChanged }) {
+  const { sims, sim: ctxSim, setSim, toast, user, today } = useApp();
+  const sim = simProp || ctxSim;
+  const [month, setMonth] = useState(monthProp || params.month || today.slice(0, 7));
   const { data, reload, error } = useData('reliability_get', { sim, month });
   const hist = useData('reliability_history', { sim });
   const [f, setF] = useState(null);
@@ -30,7 +32,7 @@ export default function Reliability({ params }) {
   const [err, setErr] = useState('');
   const [gen, setGen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const forms = useData('records_list', { sim, period: month, rtype: 'F07' });
+  const [gen2, setGenCount] = useState(0);
   const simRow = sims.find((s) => s.id === sim);
   useEffect(() => {
     if (!data) return;
@@ -66,6 +68,7 @@ export default function Reliability({ params }) {
       const remarks = composeRemarks({ simId: sim, monthName: monthName(month).replace(/^(\w{3})\w*/, '$1'), sessions: fl.sessions, defects: data.defects, qtg: data.qtg, reportName: baseName(fl.name).replace(/\.pdf$/i, '') });
       setF({ ...f, scheduled: hoursToHm(fl.totalHours), actual: hoursToHm(fl.totalHours), sessions: String(fl.sessions.length), remarks, source_record: r.record_ids[0], sessions_list: fl.sessions });
       toast(`Flight Logger report filed as ${rid(r.record_ids[0])}. Check scheduled hours if any planned session did not fly.`);
+      onChanged?.();
       setFl(null);
     } catch (e) { setErr(e.message); }
   };
@@ -75,16 +78,17 @@ export default function Reliability({ params }) {
       await call('reliability_save', { sim, month, ...nums(), remarks: f.remarks, source_record: f.source_record, sessions_list: f.sessions_list });
       toast(`Reliability figures saved for ${monthName(month)}`);
       reload();
+      onChanged?.();
       hist.reload();
       return true;
     } catch (e) { setErr(e.message); return false; }
   };
   return (
-    <div class="page">
-      <div class="head">
+    <div class={embedded ? '' : 'page'}>
+      {!embedded && <div class="head">
         <div><h1>Utilisation and reliability (F07)</h1><p>Hours and sessions from the FlightLogger report, downtime from closed defects. Technical availability is the headline figure.</p></div>
         <div class="tools"><SimSwitch sims={sims} value={sim} onChange={setSim} /><MonthStepper value={month} onChange={setMonth} /></div>
-      </div>
+      </div>}
       <Err msg={error || err} />
       {f && data && (
         <>
@@ -134,11 +138,8 @@ export default function Reliability({ params }) {
             </div>
           </div>
 
-          <h2>F07 forms for {monthName(month)}</h2>
-          <div class="tablewrap"><table class="log"><thead><tr><th>Record</th><th>Title</th><th>Filed</th><th>Status</th><th /></tr></thead><tbody>
-            {(forms.data || []).filter((r) => r.status !== 'superseded').length === 0 && <tr><td colSpan={5} class="empty">No F07 for this month yet.</td></tr>}
-            {(forms.data || []).filter((r) => r.status !== 'superseded').map((r) => <tr><td><button class="btn ghost sm" onClick={() => openRecord(r.id, toast)}>{rid(r.id)}</button></td><td>{r.title}</td><td class="small">{dmy(r.activity_date)} · {r.created_by}</td><td><RecStatus r={r} /></td><td class="right">{r.kind === 'generated' && !r.signed_copy && <button class="btn sm primary" onClick={() => attachSigned(r, toast, forms.reload)}>Attach signed copy</button>}</td></tr>)}
-          </tbody></table></div>
+          <h2>F07 issued for {monthName(month)}</h2>
+          <FormRecords key={`f07-${month}-${gen2}`} sim={sim} month={month} rtype="F07" onChanged={onChanged} />
 
           <h2>Last months</h2>
           <div class="tablewrap"><table class="log"><thead><tr><th>Month</th><th>Scheduled</th><th>Actual</th><th>Downtime</th><th>Sessions</th><th>Lost</th><th>Tech. availability</th></tr></thead><tbody>
@@ -149,9 +150,9 @@ export default function Reliability({ params }) {
       )}
       {gen && f && (
         <Modal title={`Generate F07 - ${monthName(month)}`} sub={sim} onClose={() => setGen(false)} note="Print, get the CFI's acknowledgement, scan and attach the signed copy."
-          footer={<GenerateFooter onClose={() => setGen(false)} busy={busy} setBusy={setBusy} setErr={setErr} purpose={`F07 ${sim} ${month}`}
-            build={async (esign) => { const s = await call('settings_get'); return genF07({ ...(await sealInfo()), master: (await getMaster('LLFA-SIM-F07')).bytes, simShort: simRow?.short, month, data: { ...nums(), remarks: f.remarks }, compiledName: (() => { try { return localStorage.getItem('frs.checkedName'); } catch { return null; } })() || user.full_name, ackName: s.settings.ack_name, esign: esign && { ...esign, role: 'compiled by' } }); }}
-            save={async (bytes, status) => { const id = await saveGenerated({ sim, rtype: 'F07', period: month, title: `Utilisation / Reliability Report ${monthName(month)}`, bytes, status }); toast(`F07 saved as ${rid(id)}`); forms.reload(); }} />}>
+          footer={<GenerateFooter formRef="LLFA-SIM-F07" onClose={() => setGen(false)} busy={busy} setBusy={setBusy} setErr={setErr}
+            build={async ({ signed }) => { const s = await call('settings_get'); const m = await getMaster('LLFA-SIM-F07', signed); return genF07({ ...(await sealInfo()), master: m.bytes, signed: m.signed, masterRef: m.docNo, simShort: simRow?.short, month, data: { ...nums(), remarks: f.remarks }, compiledName: (() => { try { return localStorage.getItem('frs.checkedName'); } catch { return null; } })() || user.full_name, ackName: s.settings.ack_name }); }}
+            save={async (bytes, status) => { const id = await saveGenerated({ sim, rtype: 'F07', period: month, title: `Utilisation / Reliability Report ${monthName(month)}`, bytes, status }); toast(`F07 ${status === 'signed' ? 'issued' : 'saved'} as ${rid(id)}`); setGenCount((x) => x + 1); onChanged?.(); }} />}>
           <Err msg={err} />
           <p>Technical availability <b>{pctTxt(figs?.ta)}</b> · dispatch reliability {pctTxt(figs?.dispatch)} · utilisation {pctTxt(figs?.util)} · maintenance burden {pctTxt(figs?.burden)}</p>
         </Modal>

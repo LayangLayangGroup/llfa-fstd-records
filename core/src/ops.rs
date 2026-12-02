@@ -31,9 +31,11 @@ pub struct NewRec {
     pub notes: Option<String>,
     pub orig_name: Option<String>,
     pub subfolder: Option<String>,
+    /// Folder relative to the records root, used instead of the simulator folder (reports, dossiers).
+    pub root_folder: Option<String>,
 }
 
-fn vstr(v: &Value, k: &str) -> String {
+pub fn vstr(v: &Value, k: &str) -> String {
     match &v[k] {
         Value::String(x) => x.clone(),
         Value::Null => String::new(),
@@ -114,11 +116,11 @@ impl App {
                 self.log("programme_tasks_rebuilt", "programme", &s(a, "code")?, json!({"sim": s(a, "sim")?, "removed_open_tasks": n}))?;
                 Ok(json!({"removed": n}))
             }
-            _ => Err(format!("Unknown command: {cmd}")),
+            _ => self.call_ops2(cmd, a),
         }
     }
 
-    fn sim_exists(&self, sim: &str) -> R<()> {
+    pub fn sim_exists(&self, sim: &str) -> R<()> {
         let n: i64 = self.db()?.query_row("SELECT COUNT(*) FROM sims WHERE id=?1", [sim], |r| r.get(0)).map_err(e)?;
         if n == 0 {
             return Err(format!("Unknown simulator: {sim}"));
@@ -126,7 +128,7 @@ impl App {
         Ok(())
     }
 
-    fn short_me(&self) -> String {
+    pub fn short_me(&self) -> String {
         self.user.as_ref().map(|u| if u.short_name.is_empty() { u.full_name.clone() } else { u.short_name.clone() }).unwrap_or_default()
     }
 
@@ -171,10 +173,13 @@ impl App {
     }
 
     /// Copies an external file into the vault as a new sealed record.
-    fn file_from_path(&self, nr: &NewRec, src: &Path) -> R<i64> {
+    pub fn file_from_path(&self, nr: &NewRec, src: &Path) -> R<i64> {
         let root = self.root()?.to_path_buf();
         let d = parse(&nr.date)?;
-        let dir = self.record_dir(nr.sim.as_deref(), &nr.rtype, d, &nr.period, nr.subfolder.as_deref())?;
+        let dir = match &nr.root_folder {
+            Some(f) => vault::abs(self.root()?, f),
+            None => self.record_dir(nr.sim.as_deref(), &nr.rtype, d, &nr.period, nr.subfolder.as_deref())?,
+        };
         let id = self.next_record_id()?;
         let stem = format!("{}_{}_{}_R{:06}", nr.date, vault::slug(if nr.form_ref.is_empty() { &nr.rtype } else { &nr.form_ref }, 24), vault::slug(&nr.title, 48), id);
         let dest = vault::unique_name(&dir, &stem, &vault::ext_of(src));
@@ -190,10 +195,13 @@ impl App {
         }
     }
 
-    fn file_from_bytes(&self, nr: &NewRec, bytes: &[u8], ext: &str) -> R<i64> {
+    pub fn file_from_bytes(&self, nr: &NewRec, bytes: &[u8], ext: &str) -> R<i64> {
         let root = self.root()?.to_path_buf();
         let d = parse(&nr.date)?;
-        let dir = self.record_dir(nr.sim.as_deref(), &nr.rtype, d, &nr.period, nr.subfolder.as_deref())?;
+        let dir = match &nr.root_folder {
+            Some(f) => vault::abs(self.root()?, f),
+            None => self.record_dir(nr.sim.as_deref(), &nr.rtype, d, &nr.period, nr.subfolder.as_deref())?,
+        };
         let id = self.next_record_id()?;
         let stem = format!("{}_{}_{}_R{:06}", nr.date, vault::slug(if nr.form_ref.is_empty() { &nr.rtype } else { &nr.form_ref }, 24), vault::slug(&nr.title, 48), id);
         let dest = vault::unique_name(&dir, &stem, ext);
@@ -210,7 +218,7 @@ impl App {
     }
 
     /// Marks tasks done with a record and adds the F09 line if asked.
-    fn complete_tasks(&self, sim: &str, task_ids: &[i64], record_id: Option<i64>, date: &str, f09: Option<&Value>) -> R<Vec<i64>> {
+    pub fn complete_tasks(&self, sim: &str, task_ids: &[i64], record_id: Option<i64>, date: &str, f09: Option<&Value>) -> R<Vec<i64>> {
         let mut done = vec![];
         let me = self.short_me();
         for tid in task_ids {
@@ -244,7 +252,7 @@ impl App {
         Ok(done)
     }
 
-    fn ids(a: &Value, k: &str) -> Vec<i64> {
+    pub fn ids(a: &Value, k: &str) -> Vec<i64> {
         a.get(k).and_then(|v| v.as_array()).map(|arr| arr.iter().filter_map(|x| x.as_i64()).collect()).unwrap_or_default()
     }
 
@@ -289,6 +297,7 @@ impl App {
                     notes: so(a, "notes"),
                     orig_name: src.file_name().map(|x| x.to_string_lossy().to_string()),
                     subfolder: so(a, "linked_id").filter(|_| rtype == "F08"),
+                    root_folder: None,
                 };
                 ids.push(app.file_from_path(&nr, &src)?);
             }
@@ -306,10 +315,12 @@ impl App {
         parse_month(&period)?;
         let date = so(a, "date").unwrap_or_else(|| ymd(dates::today()));
         parse(&date)?;
+        // "signed": issued on the approved, pre-signed form master -> official at once.
         let status = match s(a, "status")?.as_str() {
             "draft" => "draft",
             "e_signed" => "e_signed",
-            _ => return Err("Status must be draft or e_signed".into()),
+            "signed" => "official",
+            _ => return Err("Status must be draft, e_signed or signed".into()),
         };
         let bytes = B64.decode(s(a, "b64")?.as_bytes()).map_err(|_| "Generated file is not valid".to_string())?;
         if !bytes.starts_with(b"%PDF") {
@@ -339,6 +350,7 @@ impl App {
                 notes: so(a, "notes"),
                 orig_name: None,
                 subfolder: linked_id.clone().filter(|_| rtype == "F08"),
+                root_folder: None,
             };
             let id = app.file_from_bytes(&nr, &bytes, "pdf")?;
             for p in prev {
@@ -346,7 +358,14 @@ impl App {
                 app.db()?.execute("UPDATE records SET status='superseded', superseded_by=?1 WHERE id=?2", params![id, pid]).map_err(e)?;
                 app.log("record_superseded", "record", &pid.to_string(), json!({"by": id}))?;
             }
-            Ok(json!({"record_id": id}))
+            let mut done = vec![];
+            if status == "official" && ["F07", "F08A", "F09"].contains(&rtype.as_str()) {
+                app.ensure_tasks(&sim, &period)?;
+                if let Some(t) = query_one(app.db()?, "SELECT id FROM tasks WHERE sim_id=?1 AND code=?2 AND period_key=?3 AND status='open'", &[&sim, &rtype, &period])? {
+                    done = app.complete_tasks(&sim, &[t["id"].as_i64().unwrap()], Some(id), &date, None)?;
+                }
+            }
+            Ok(json!({"record_id": id, "tasks_done": done}))
         })
     }
 
@@ -385,6 +404,7 @@ impl App {
                 notes: so(a, "notes"),
                 orig_name: src.file_name().map(|x| x.to_string_lossy().to_string()),
                 subfolder: r["linked_id"].as_str().map(|x| x.to_string()).filter(|_| rtype == "F08"),
+                root_folder: None,
             };
             let nid = app.file_from_path(&nr, &src)?;
             app.db()?.execute("UPDATE records SET signed_copy=?1 WHERE id=?2", params![nid, rid]).map_err(e)?;
@@ -847,6 +867,7 @@ impl App {
                     notes: so(a, "notes"),
                     orig_name: Path::new(&p).file_name().map(|x| x.to_string_lossy().to_string()),
                     subfolder: None,
+                    root_folder: None,
                 };
                 rid = Some(app.file_from_path(&nr, Path::new(&p))?);
             }
@@ -935,6 +956,7 @@ impl App {
                 notes: so(a, "notes"),
                 orig_name: src.file_name().map(|x| x.to_string_lossy().to_string()),
                 subfolder: None,
+                root_folder: None,
             };
             if let Err(x) = app.insert_record(&nr, id, &relp, &sha, size) {
                 vault::discard(&dest);
@@ -1007,7 +1029,7 @@ impl App {
                 let nr = NewRec {
                     sim: None, rtype: "DOC".into(), form_ref: fr.clone(), title: title.clone(), date: today.clone(), period: today[0..7].to_string(),
                     kind: "seed", status: "official", signed_of: None, supersedes: None, linked_entity: Some("document".into()), linked_id: None,
-                    notes: Some("Blank form master supplied with FRS".into()), orig_name: None, subfolder: None,
+                    notes: Some("Blank form master supplied with FRS".into()), orig_name: None, subfolder: None, root_folder: None,
                 };
                 app.insert_record(&nr, id, &relp, &sha, size)?;
                 app.db()?
@@ -1046,7 +1068,11 @@ impl App {
                         fails.push(json!({"ref": t.get("ref"), "test": t.get("test"), "status": st_simple, "result": st}));
                     }
                 }
-                blocks.push(json!({"block": k, "tests": tests.len(), "counts": c, "from": b.get("from"), "to": b.get("to"), "attention": fails}));
+                let results: Vec<Value> = tests
+                    .iter()
+                    .map(|t| json!({"ref": t.get("ref"), "test": t.get("test"), "status": t.get("status"), "result": t.get("csfstdResult")}))
+                    .collect();
+                blocks.push(json!({"block": k, "tests": tests.len(), "counts": c, "from": b.get("from"), "to": b.get("to"), "attention": fails, "results": results}));
             }
         }
         let mut files = 0;
@@ -1114,6 +1140,7 @@ impl App {
                 notes: Some(serde_json::to_string(&json!({"blocks": info["blocks"], "mqtg": info["mqtg"], "tool": info["tool"], "device": info["device"], "purpose": info["purpose"], "comments": so(a, "comments")})).unwrap()),
                 orig_name: Some(vstr(&info, "name")),
                 subfolder: None,
+                root_folder: None,
             };
             app.insert_record(&nr, id, &relp, &msha, total)?;
             for (p, sha, size) in &files {
@@ -1187,10 +1214,10 @@ impl App {
         };
         for x in query(db, "SELECT * FROM tasks WHERE status='open' AND due_date<?1 ORDER BY due_date", &[&tk])? {
             let days = (t - parse(&vstr(&x, "due_date"))?).num_days();
-            push("overdue", &vstr(&x, "sim_id"), vstr(&x, "title"), format!("Overdue by {days} day{}", if days == 1 { "" } else { "s" }), vstr(&x, "due_date"), &format!("month:{}:{}", vstr(&x, "sim_id"), vstr(&x, "month")));
+            push("overdue", &vstr(&x, "sim_id"), vstr(&x, "title"), format!("Overdue by {days} day{}", if days == 1 { "" } else { "s" }), vstr(&x, "due_date"), &format!("month:{}:{}:{}", vstr(&x, "sim_id"), vstr(&x, "month"), vstr(&x, "code")));
         }
         for x in query(db, "SELECT * FROM tasks WHERE status='open' AND due_date>=?1 AND due_date<=?2 AND window_start<=?1 ORDER BY due_date", &[&tk, &soon])? {
-            push("due", &vstr(&x, "sim_id"), vstr(&x, "title"), format!("Due {}", parse(&vstr(&x, "due_date"))?.format("%a %d %b")), vstr(&x, "due_date"), &format!("month:{}:{}", vstr(&x, "sim_id"), vstr(&x, "month")));
+            push("due", &vstr(&x, "sim_id"), vstr(&x, "title"), format!("Due {}", parse(&vstr(&x, "due_date"))?.format("%a %d %b")), vstr(&x, "due_date"), &format!("month:{}:{}:{}", vstr(&x, "sim_id"), vstr(&x, "month"), vstr(&x, "code")));
         }
         for sim in query(db, "SELECT * FROM sims WHERE active=1", &[])? {
             let id = vstr(&sim, "id");

@@ -11,9 +11,9 @@ const SUGGEST = {
   TPM: ['TRC5000 Technical / Maintenance Manual', 'TRC4000 Technical / Maintenance Manual', 'Brunner CLS2 manual'],
 };
 
-function AddDoc({ cats, sims, base, onClose, onDone }) {
+export function AddDoc({ cats, sims, base, preset, onClose, onDone }) {
   const { toast } = useApp();
-  const [f, setF] = useState(base ? { category: base.category, doc_no: base.doc_no, title: base.title, issue: base.issue, revision: '', effective: todayIso(), review_due: '', applies_to: base.applies_to, status: 'current', notes: '', supersede_id: base.id } : { category: 'REG', doc_no: '', title: '', issue: '', revision: '', effective: '', review_due: '', applies_to: 'ALL', status: 'current', notes: '' });
+  const [f, setF] = useState(preset ? { category: 'CERT', doc_no: '', title: '', issue: '', revision: '', effective: '', review_due: '', applies_to: 'ALL', status: 'current', notes: '', ...preset } : base ? { category: base.category, doc_no: base.doc_no, title: base.title, issue: base.issue, revision: '', effective: todayIso(), review_due: '', applies_to: base.applies_to, status: 'current', notes: '', supersede_id: base.id } : { category: 'REG', doc_no: '', title: '', issue: '', revision: '', effective: '', review_due: '', applies_to: 'ALL', status: 'current', notes: '' });
   const [path, setPath] = useState('');
   const [err, setErr] = useState('');
   const set = (k) => (v) => setF({ ...f, [k]: v });
@@ -95,6 +95,32 @@ export default function Library() {
           <div class="row">{Object.entries(STATUS).map(([k, v]) => <button class={`btn ${st.status === k ? 'primary' : ''}`} onClick={async () => { try { await call('doc_set_status', { id: st.id, status: k }); toast(`${st.title}: ${v[1]}`); setSt(null); reload(); } catch (e) { toast(e.message, true); } }}>{v[1]}</button>)}</div>
         </Modal>
       )}
+    </div>
+  );
+}
+
+/** Documents that apply to one simulator (certificates, TPM, MQTG...). */
+export function SimDocs({ sim }) {
+  const { sims, toast } = useApp();
+  const meta = useData('settings_get', {});
+  const { data, reload } = useData('docs_list', {});
+  const [add, setAdd] = useState(null);
+  const rows = (data || []).filter((d) => d.applies_to === sim && !['superseded', 'withdrawn'].includes(d.status));
+  return (
+    <div>
+      <div class="tabhead" style={{ marginTop: 22 }}>
+        <h3 style={{ margin: 0 }}>Documents for {sim}</h3>
+        <div class="row">
+          <button class="btn" onClick={() => setAdd({ preset: { category: 'CERT', applies_to: sim, title: 'Certificate of Qualification (CoQ)' } })}>Add certificate</button>
+          <button class="btn" onClick={() => setAdd({ preset: { category: 'TPM', applies_to: sim, title: '' } })}>Add manual / TPM</button>
+          <button class="btn" onClick={() => setAdd({ preset: { category: 'MQTG', applies_to: sim, title: 'MQTG' } })}>Add MQTG</button>
+        </div>
+      </div>
+      <div class="tablewrap"><table class="log"><thead><tr><th>Document</th><th>Number</th><th>Issue / Rev</th><th>Effective</th><th>Status</th><th /></tr></thead><tbody>
+        {rows.length === 0 && <tr><td colSpan={6} class="empty">Add the CoQ and UAC certificates, the TPM and the MQTG for this simulator.</td></tr>}
+        {rows.map((d) => <tr><td><button class="btn ghost sm" onClick={() => openRecord(d.record_id, toast)}>{d.title}</button></td><td class="small">{d.doc_no}</td><td class="small">{d.issue || '-'} / {d.revision || '-'}</td><td class="small">{dmy(d.effective)}</td><td><Pill kind={STATUS[d.status]?.[0]}>{STATUS[d.status]?.[1]}</Pill></td><td class="right"><button class="btn sm" onClick={() => setAdd({ base: d })}>New revision</button></td></tr>)}
+      </tbody></table></div>
+      {add && meta.data && <AddDoc cats={meta.data.doc_categories} sims={sims} base={add.base} preset={add.preset} onClose={() => setAdd(null)} onDone={reload} />}
     </div>
   );
 }

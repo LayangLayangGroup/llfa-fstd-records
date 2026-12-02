@@ -3,7 +3,7 @@
 
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 pub fn migrate(db: &Connection) -> Result<(), String> {
     db.execute_batch(
@@ -165,8 +165,21 @@ CREATE TRIGGER IF NOT EXISTS users_no_delete BEFORE DELETE ON users
 "#,
     )
     .map_err(|e| format!("Database setup failed: {e}"))?;
+    // v2 (FRS 1.1): a note on ticked checklist items, and months with no simulator sessions.
+    let has_note: i64 = db
+        .query_row("SELECT COUNT(*) FROM pragma_table_info('tasks') WHERE name='note'", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if has_note == 0 {
+        db.execute_batch("ALTER TABLE tasks ADD COLUMN note TEXT;").map_err(|e| e.to_string())?;
+    }
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS month_flags(
+           sim_id TEXT NOT NULL, month TEXT NOT NULL, no_sessions INTEGER NOT NULL DEFAULT 0,
+           note TEXT, set_by TEXT, set_at TEXT, PRIMARY KEY(sim_id, month));",
+    )
+    .map_err(|e| e.to_string())?;
     db.execute(
-        "INSERT OR IGNORE INTO meta(k,v) VALUES('schema_version', ?1)",
+        "INSERT OR REPLACE INTO meta(k,v) VALUES('schema_version', ?1)",
         [SCHEMA_VERSION.to_string()],
     )
     .map_err(|e| e.to_string())?;
