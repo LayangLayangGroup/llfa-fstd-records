@@ -2,6 +2,7 @@ import { h, render } from 'preact';
 import { useEffect, useRef, useState, useCallback } from 'preact/hooks';
 import { call, pick, notify, isDesktop } from './api.js';
 import { seedFormMasters } from './formsui.jsx';
+import { ensureQrtProfile } from './qrtprofile.js';
 import { Ctx, Err, Field, Input, todayIso } from './ui.jsx';
 import Dashboard from './pages/dashboard.jsx';
 import SimWorkspace, { TAB_FOR_CODE } from './pages/sim.jsx';
@@ -202,6 +203,7 @@ function Shell({ state, onState }) {
   useEffect(() => {
     // Keeps the four form masters (blank and approved signed) in the library.
     if (state.user?.role === 'manager') seedFormMasters().catch(() => {});
+    ensureQrtProfile().catch(() => {});
     refreshAlerts(true);
     const t = setInterval(() => refreshAlerts(false), 30 * 60 * 1000);
     return () => clearInterval(t);

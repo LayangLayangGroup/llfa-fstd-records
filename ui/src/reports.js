@@ -8,7 +8,7 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { safe, hm } from './forms.js';
-import { QTG_PLAN } from './qtgplan.js';
+import { qtgPlan } from './qrtprofile.js';
 
 const NAVY = rgb(0.075, 0.13, 0.235);
 const BRONZE = rgb(0.6, 0.5, 0.31);
@@ -473,7 +473,7 @@ export async function genDossier(o) {
     ['Status', ...sum.map(([, st]) => (st.pm.open ? 'Items outstanding' : 'All completed'))],
   ], { size: 11, rh: 24 });
   for (const s of D.sims) {
-    const plan = QTG_PLAN[s.sim.id] || {};
+    const plan = qtgPlan(s.sim.id);
     const runs = s.records.filter((r) => r.rtype === 'QTG');
     d.text(`QTG status - ${s.sim.id}`, d.M, d.y, 11, { font: d.b }); d.y += 16;
     d.table([['Quarter', 70], ['Tests planned', 90, 'right'], ['Run filed', 110], ['Result', 300]], ['Q1', 'Q2', 'Q3', 'Q4'].map((q) => {

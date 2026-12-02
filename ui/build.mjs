@@ -25,6 +25,8 @@ fs.cpSync('assets/img', `${dist}/img`, { recursive: true });
 const qrt = process.env.QRT_HTML || '../vendor/qrt/QRT.html';
 fs.mkdirSync(`${dist}/qrt`, { recursive: true });
 if (fs.existsSync(qrt)) cp(qrt, `${dist}/qrt/QRT.html`);
+const qprof = path.join(path.dirname(qrt), 'LLFA_profile.json');
+if (fs.existsSync(qprof)) cp(qprof, `${dist}/qrt/LLFA_profile.json`);
 else fs.writeFileSync(`${dist}/qrt/QRT.html`, '<!doctype html><meta charset="utf-8"><body style="font-family:sans-serif;padding:40px">QRT is not bundled in this build. Use the QRT desktop app, then file the archived run folder in FRS.</body>');
 fs.writeFileSync(`${dist}/index.html`, `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

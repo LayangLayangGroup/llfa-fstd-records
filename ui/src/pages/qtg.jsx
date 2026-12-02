@@ -4,7 +4,7 @@ import { h } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { call, pick, reveal } from '../api.js';
 import { useApp, useData, Err, Modal, Field, Input, Select, Pill, dmy, rid, bytes, todayIso, MONTHS } from '../ui.jsx';
-import { QTG_PLAN } from '../qtgplan.js';
+import { ensureQrtProfile, qtgPlan } from '../qrtprofile.js';
 
 const RES = { OK: 'go', PASS: 'go', CHECK: 'caution', FAIL: 'warn', FLAG: 'warn' };
 
@@ -81,11 +81,15 @@ export default function Qtg({ params = {}, embedded, sim: simProp, onChanged }) 
   const curM = Number(today.slice(5, 7));
   const [qy, setQy] = useState(curM >= startMonth ? curY : curY - 1);
   const [tab, setTab] = useState('quarters');
+  const [qrtKey, setQrtKey] = useState(0);
   const [fileFor, setFileFor] = useState(null);
   const runs = useData('qtg_list', { sim });
   const t1 = useData('tasks_year', { sim, year: qy });
   const t2 = useData('tasks_year', { sim, year: qy + 1 });
-  const plan = QTG_PLAN[sim] || {};
+  const [profReady, setProfReady] = useState(false);
+  const [profErr, setProfErr] = useState('');
+  useEffect(() => { ensureQrtProfile().then(() => setProfReady(true)).catch((e) => { setProfErr(e.message); setProfReady(true); }); }, []);
+  const plan = profReady ? qtgPlan(sim) : {};
   const reload = () => { runs.reload(); t1.reload(); t2.reload(); onChanged?.(); };
   const tasks = [...(t1.data?.tasks || []), ...(t2.data?.tasks || [])].filter((t) => t.code === 'QTG');
   const qStart = `${qy}-${String(startMonth).padStart(2, '0')}-01`;
@@ -115,8 +119,12 @@ export default function Qtg({ params = {}, embedded, sim: simProp, onChanged }) 
       </div>
       {tab === 'qrt' && (
         <>
-          <p class="small muted">QRT, unchanged, running inside FRS. Archive the run in QRT, then come back to Quarters and file it. If archiving does not save here, use the QRT desktop app and file the folder the same way.</p>
-          <iframe class="qrtframe" src="qrt/QRT.html" title="QTG Review Tool" />
+          <div class="row small" style={{ marginBottom: 8 }}>
+            <span class="grow muted">QRT, unchanged, running inside FRS with the LLFA profile (quarter allocation for both simulators). Archive the run in QRT, then come back to Quarters and file it.</span>
+            <button class="btn sm" onClick={async () => { if (!confirm('Load the LLFA profile into QRT again? Changes made to the profile inside FRS are replaced. Export them from QRT first if you want to keep them.')) return; try { await ensureQrtProfile(true); setQrtKey((k) => k + 1); toast('LLFA profile loaded into QRT'); } catch (e) { toast(e.message, true); } }}>Reload LLFA profile</button>
+          </div>
+          {profErr && <Err msg={profErr} />}
+          {profReady && <iframe key={qrtKey} class="qrtframe" src="qrt/QRT.html" title="QTG Review Tool" />}
         </>
       )}
       {tab === 'quarters' && (

@@ -1,0 +1,1244 @@
+{
+ "schema": "qrt-profile/1",
+ "profileName": "Layang Layang Flying Academy",
+ "organisation": {
+  "name": "LAYANG LAYANG FLYING ACADEMY",
+  "unit": "SIMULATOR DEPARTMENT",
+  "regulatoryBasis": "CAD 1003 ISS01/REV02",
+  "recordRefs": "CAD 1003 \u00a72.3, \u00a72.8",
+  "toolSpecRef": "LLFA-SIM-TN-02",
+  "validationRef": "LLFA-SIM-TN-04",
+  "results": {
+   "title": "QTG QUARTERLY RESULTS SUMMARY (ATTACHMENT TO LLFA-SIM-F03, PART 1 ITEM 5)",
+   "ref": "LLFA-SIM-F03A",
+   "issue": "ISSUE 1 REVISION 0",
+   "footerRefs": "CAD 1003 ISS01/REV02 \u00a72.2, \u00a72.8"
+  },
+  "defectForm": "LLFA-SIM-F08",
+  "checkedBy": {
+   "name": "Mohamad Shakirin b Abdullah",
+   "title": "I.T. / Simulator Support Manager"
+  },
+  "acknowledgedBy": {
+   "name": "Capt. Norzi Azman",
+   "title": "Chief Flying Instructor (CFI)"
+  },
+  "logo": "data:image/png;base64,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"
+ },
+ "devices": {
+  "TRC5000": {
+   "serial": "TRC5000-P2834-014",
+   "title": "TRC5000-P2834-014 \u2014 Generic MEP, FNPT II",
+   "category": "A",
+   "level": "FNPT II",
+   "class": "Generic MEP",
+   "engines": 2,
+   "ruleSet": "CS-FSTD(A) Issue 2",
+   "coqValidTo": "30 June 2027",
+   "testMode": "Automatic (CLS2 off)",
+   "reader": {
+    "type": "nyaplane-vs23",
+    "columns": 87,
+    "aircraftSelection": "2",
+    "preferSet": "MEP"
+   },
+   "mqtg": {
+    "label": "Version 1",
+    "recorded": "2026-06-09",
+    "refs": {
+     "10_Conf_1": {
+      "sha256": "b1ec37c347a1d3c96da48f51bba8328f2d162a50209e41c0a05fabafd9000c12",
+      "bytes": 1153744,
+      "rows": 1249,
+      "cols": 87,
+      "flap": 0,
+      "mass": 2366.3,
+      "cg": 3.01
+     },
+     "10_Conf_2": {
+      "sha256": "b7fca86163c4ccd47a04745a4a55b1287edcdd64af78f469a0df84784f795cd6",
+      "bytes": 1149016,
+      "rows": 1249,
+      "cols": 87,
+      "flap": 19,
+      "mass": 2364.9,
+      "cg": 3.01
+     },
+     "11_Conf_1": {
+      "sha256": "e7a54eb40132fdd76a63e2c7a52df9a0988b870452c3b40ff1703a96a688617a",
+      "bytes": 2303830,
+      "rows": 2498,
+      "cols": 87,
+      "flap": 19,
+      "mass": 2332.5,
+      "cg": 3.02
+     },
+     "12_Conf_1": {
+      "sha256": "fb7699a2762a7a31bea35ae9051a15604a52aa21b76f56f820e577e7ee15a133",
+      "bytes": 1119066,
+      "rows": 1216,
+      "cols": 87,
+      "flap": 0,
+      "mass": 2465.9,
+      "cg": 3.04
+     },
+     "12_Conf_2": {
+      "sha256": "4100ebf1f2fd6a260a0cbacc5e3938ca262b9530c9b0763e552860b57af68e16",
+      "bytes": 1214453,
+      "rows": 1315,
+      "cols": 87,
+      "flap": 0,
+      "mass": 2466,
+      "cg": 3.04
+     },
+     "12_Conf_3": {
+      "sha256": "9f78052b51e6c3e2b6d7b55684c0bc4d2688996bde0cf9f925d57ed82e5636ee",
+      "bytes": 1506813,
+      "rows": 1636,
+      "cols": 87,
+      "flap": 19,
+      "mass": 2466.9,
+      "cg": 3.04
+     },
+     "13_Conf_1": {
+      "sha256": "3ce57e70c11c77c2f33de5581de78e1317439b08b36bc2cf392cf668b5f9e865",
+      "bytes": 2300142,
+      "rows": 2498,
+      "cols": 87,
+      "flap": 0,
+      "mass": 2380.2,
+      "cg": 2.99
+     },
+     "13_Conf_2": {
+      "sha256": "ad86f47f393180be8549fa85bd9e9a6aea506c7970e2f029bbb1b9e0ca37c948",
+      "bytes": 2300950,
+      "rows": 2498,
+      "cols": 87,
+      "flap": 19,
+      "mass": 2378.5,
+      "cg": 2.99
+     },
+     "15_Conf_1": {
+      "sha256": "250112ed9faf7e92c4a225eec3a3c76a18913ac014206956e9ffd907fe9eb1af",
+      "bytes": 16608622,
+      "rows": 18004,
+      "cols": 87,
+      "flap": 19,
+      "mass": 2348.7,
+      "cg": 3.02
+     },
+     "16_Conf_1": {
+      "sha256": "bda9bd2fe7ffb0f81a910948c1da0c20960b2fa987ecb82a29502a1305472421",
+      "bytes": 4147782,
+      "rows": 4498,
+      "cols": 87,
+      "flap": 0,
+      "mass": 2437.6,
+      "cg": 3.02
+     },
+     "16_Conf_2": {
+      "sha256": "150d420e0f86fc31e33454ab8f7a4bcf9c22215918fafc4c509d5f75c70e4692",
+      "bytes": 4146074,
+      "rows": 4498,
+      "cols": 87,
+      "flap": 19,
+      "mass": 2436.6,
+      "cg": 3.02
+     },
+     "17_Conf_1": {
+      "sha256": "ce028508f565679142814c5312a1d19c44aeb00f8579221b707fdc3bc2ff8a73",
+      "bytes": 17724700,
+      "rows": 19250,
+      "cols": 87,
+      "flap": 19,
+      "mass": 2314.4,
+      "cg": 3.04
+     },
+     "19_Conf_1": {
+      "sha256": "ffea5dd34112c5c00392d4ee91fa9a51b41daa58501fe4a1d751b2f7b70b7d20",
+      "bytes": 3591650,
+      "rows": 3899,
+      "cols": 87,
+      "flap": 0,
+      "mass": 2377.2,
+      "cg": 3.04
+     },
+     "1_Conf_1": {
+      "sha256": "ec1663056ac4fe101be3f30e96ef77f08617fa49f94e62103bb696744e885043",
+      "bytes": 690972,
+      "rows": 749,
+      "cols": 87,
+      "flap": 0,
+      "mass": 2494.7,
+      "cg": 3.05
+     },
+     "1_Conf_2": {
+      "sha256": "4657ef536c2c3d7df7d27edaa5b783917f8d0736118424ce33fb48afb6e35095",
+      "bytes": 690205,
+      "rows": 749,
+      "cols": 87,
+      "flap": 19,
+      "mass": 2494.9,
+      "cg": 3.05
+     },
+     "20_Conf_1": {
+      "sha256": "8997db8c8d62918e35ffb439750bfffe0287405b3913ffa70253f4915e2c4ad4",
+      "bytes": 1840835,
+      "rows": 1998,
+      "cols": 87,
+      "flap": 0,
+      "mass": 2376.9,
+      "cg": 3.04
+     },
+     "22_Conf_1": {
+      "sha256": "bf8c72c96e3b32850621084df180aa4666f89ced1c4a50c2c12c8bd1b3590d2c",
+      "bytes": 1606072,
+      "rows": 1749,
+      "cols": 87,
+      "flap": 0,
+      "mass": 2443.7,
+      "cg": 3.02
+     },
+     "23_Conf_1": {
+      "sha256": "ab65a271f4724d2b09847eff314e5fe0d129e17c39710efc22443693628fbd16",
+      "bytes": 1147412,
+      "rows": 1249,
+      "cols": 87,
+      "flap": 0,
+      "mass": 2331.3,
+      "cg": 3.04
+     },
+     "23_Conf_2": {
+      "sha256": "28c39740ecac857f0dc36beba77a13c2ad1e999153565629459e9791056319d0",
+      "bytes": 1145591,
+      "rows": 1249,
+      "cols": 87,
+      "flap": 19,
+      "mass": 2331.2,
+      "cg": 3.04
+     },
+     "24_Conf_1": {
+      "sha256": "764879e4b250ab62aa221d6eb3ba6e0e28d378a2e147c07e3ad746c6d5f83eb9",
+      "bytes": 2308941,
+      "rows": 2498,
+      "cols": 87,
+      "flap": 19,
+      "mass": 2406.6,
+      "cg": 3.04
+     },
+     "2_Conf_1": {
+      "sha256": "f5b28dd5ba16f0fbca24b36d6998d183628798bd8369e16fb5af0fbaab87d23b",
+      "bytes": 4611652,
+      "rows": 4999,
+      "cols": 87,
+      "flap": 0,
+      "mass": 2439.8,
+      "cg": 3.05
+     },
+     "3_Conf_1": {
+      "sha256": "b27bc556d75f659add5f5c7ed72d7c8fef6f96f0b4871018dc1a6e85d974f70e",
+      "bytes": 5510923,
+      "rows": 5999,
+      "cols": 87,
+      "flap": 0,
+      "mass": 2205.4,
+      "cg": 3.02
+     },
+     "4_Conf_1": {
+      "sha256": "d32370ba80c803ad092c6a30c8c84c73d820128df6df0b3ab38f4800dac7c073",
+      "bytes": 1149573,
+      "rows": 1249,
+      "cols": 87,
+      "flap": 0,
+      "mass": 2367,
+      "cg": 3
+     },
+     "4_Conf_2": {
+      "sha256": "7ad8b89117905073367cecb7cb4272d2b34a4390651f868e87ad35990c8fa0a3",
+      "bytes": 1151388,
+      "rows": 1249,
+      "cols": 87,
+      "flap": 19,
+      "mass": 2368.5,
+      "cg": 3
+     },
+     "5_Conf_1": {
+      "sha256": "eec79126983f08a43a92ed0d8942bd11ad462c08e8884eb072a0ac7272ae8e0c",
+      "bytes": 1151168,
+      "rows": 1249,
+      "cols": 87,
+      "flap": 4.57,
+      "mass": 2334.6,
+      "cg": 3.03
+     },
+     "5_Conf_2": {
+      "sha256": "916f2295e70679dc3275de73167c1aae43ba0974ebdd6d9d65d405bfd0da2432",
+      "bytes": 1149729,
+      "rows": 1249,
+      "cols": 87,
+      "flap": 31.91,
+      "mass": 2334.5,
+      "cg": 3.03
+     },
+     "6_Conf_1": {
+      "sha256": "f5b783fc27cc9d0b11e033a97dc6d31a0279e387edf1715b87b7a34b18ce18fc",
+      "bytes": 1150327,
+      "rows": 1249,
+      "cols": 87,
+      "flap": 19,
+      "mass": 2262.2,
+      "cg": 3.01
+     },
+     "7_Conf_1": {
+      "sha256": "b4d39f4a94310feeeae7858edf527036c0cb4480da952702fc0d5c1c750e6a6a",
+      "bytes": 1153249,
+      "rows": 1249,
+      "cols": 87,
+      "flap": 0,
+      "mass": 2435.2,
+      "cg": 3.03
+     },
+     "8_Conf_1": {
+      "sha256": "2c076858679592c6aee5e91361c390512bfdaef342f4129d9d63a109893cdc35",
+      "bytes": 8315265,
+      "rows": 8999,
+      "cols": 87,
+      "flap": 0,
+      "mass": 2214.8,
+      "cg": 3.01
+     },
+     "9_Conf_1": {
+      "sha256": "f35b8c1e21072220763f2c0f1b408219621344255a6446cdbeba09fa2063d7f7",
+      "bytes": 6992187,
+      "rows": 7575,
+      "cols": 87,
+      "flap": 0,
+      "mass": 2411,
+      "cg": 3.05
+     }
+    },
+    "definitionFiles": {
+     "QtG_data.csv": "50fa43151dde4944d43987cee9a70ea54fe19de2d8bb6f511c95e036b75010e9",
+     "MassIni.csv": "155f57e69067b5eb733a8adaabdf30bac84692eb0291cd57bf42b0c0056f0976",
+     "WeatherIni.csv": "74ce8c81f3c9dabc4f53f324b5c393305488a9bbc86447e7f3c97c1054e7c2ed"
+    }
+   },
+   "quarters": {
+    "Q1": [
+     [
+      "1b(4)",
+      "Normal Take-off",
+      null
+     ],
+     [
+      "1c(1)",
+      "Normal Climb (All Engines Operating)",
+      "1.c.1",
+      1,
+      1,
+      2,
+      1
+     ],
+     [
+      "1c(2)",
+      "OEI 2nd Segment Climb",
+      "1.c.2",
+      1,
+      1,
+      3,
+      1
+     ],
+     [
+      "1f(1)",
+      "Engine Acceleration",
+      "1.f.1&2",
+      1,
+      1,
+      20,
+      1
+     ],
+     [
+      "1f(2)",
+      "Engine Deceleration",
+      "1.f.1&2",
+      1,
+      2,
+      20,
+      1
+     ],
+     [
+      "2a(8a)",
+      "Throttle Lever vs. Engine RPM",
+      "2.a.8",
+      1,
+      1,
+      19,
+      1
+     ],
+     [
+      "2c(1a)",
+      "Power Change Dynamics",
+      "2.c.1",
+      1,
+      1,
+      6,
+      1
+     ],
+     [
+      "2c(2a1)",
+      "Flap Change Dynamics (Take-off)",
+      "2.c.2",
+      1,
+      1,
+      5,
+      1
+     ],
+     [
+      "2c(2c1)",
+      "Flap Change Dynamics (Landing)",
+      "2.c.2",
+      2,
+      1,
+      5,
+      2
+     ],
+     [
+      "2c(4)",
+      "Gear Change Dynamics (Retraction)",
+      "2.c.4",
+      1,
+      1,
+      4,
+      1
+     ],
+     [
+      "2c(4)",
+      "Gear Change Dynamics (Extension)",
+      "2.c.4",
+      2,
+      1,
+      4,
+      2
+     ]
+    ],
+    "Q2": [
+     [
+      "2c(5a)",
+      "Longitudinal Trim (Cruise)",
+      "2.c.5",
+      1,
+      1,
+      1,
+      1
+     ],
+     [
+      "2c(5a)",
+      "Longitudinal Trim (Approach)",
+      "2.c.5",
+      2,
+      1,
+      1,
+      2
+     ],
+     [
+      "2c(6)",
+      "Long. Manoeuvring Stability (Cruise, Left)",
+      "2.c.6",
+      1,
+      1,
+      16,
+      1
+     ],
+     [
+      "2c(6)",
+      "Long. Manoeuvring Stability (Cruise, Right)",
+      "2.c.6",
+      1,
+      2,
+      16,
+      1
+     ],
+     [
+      "2c(6)",
+      "Long. Manoeuvring Stability (Approach, Left)",
+      "2.c.6",
+      2,
+      1,
+      16,
+      2
+     ],
+     [
+      "2c(6)",
+      "Long. Manoeuvring Stability (Approach, Right)",
+      "2.c.6",
+      2,
+      2,
+      16,
+      2
+     ],
+     [
+      "2c(7)",
+      "Longitudinal Static Stability",
+      "2.c.7",
+      1,
+      1,
+      17,
+      1
+     ],
+     [
+      "2c(8b1)",
+      "Stall Characteristics (Climb)",
+      "2.c.8",
+      1,
+      1,
+      12,
+      1
+     ],
+     [
+      "2c(8b2)",
+      "Stall Characteristics (High Altitude)",
+      "2.c.8",
+      2,
+      1,
+      12,
+      2
+     ],
+     [
+      "2c(8b3)",
+      "Stall Characteristics (Approach)",
+      "2.c.8",
+      3,
+      1,
+      12,
+      3
+     ]
+    ],
+    "Q3": [
+     [
+      "2c(9)",
+      "Phugoid Dynamics",
+      "2.c.9",
+      1,
+      1,
+      8,
+      1
+     ],
+     [
+      "2c(10)",
+      "Short Period Dynamics",
+      "2.c.10",
+      1,
+      1,
+      7,
+      1
+     ],
+     [
+      "2d(1)",
+      "Minimum Control Speed Airborne",
+      "2.d.1",
+      1,
+      1,
+      22,
+      1
+     ],
+     [
+      "2d(2)",
+      "Roll Response (Rate) 1",
+      "2.d.2",
+      1,
+      1,
+      13,
+      1
+     ],
+     [
+      "2d(2)",
+      "Roll Response (Rate) 2",
+      "2.d.2",
+      1,
+      2,
+      13,
+      1
+     ],
+     [
+      "2d(2)",
+      "Roll Response (Rate) 3",
+      "2.d.2",
+      2,
+      1,
+      13,
+      2
+     ],
+     [
+      "2d(2)",
+      "Roll Response (Rate) 4",
+      "2.d.2",
+      2,
+      2,
+      13,
+      2
+     ],
+     [
+      "2d(3)",
+      "Step Input of Roll Controller 1",
+      "2.d.3",
+      1,
+      1,
+      24,
+      1
+     ],
+     [
+      "2d(3)",
+      "Step Input of Roll Controller 2",
+      "2.d.3",
+      1,
+      2,
+      24,
+      1
+     ],
+     [
+      "2d(4)",
+      "Spiral Stability (Left)",
+      "2.d.4",
+      1,
+      1,
+      9,
+      1
+     ],
+     [
+      "2d(4)",
+      "Spiral Stability (Right)",
+      "2.d.4",
+      1,
+      2,
+      9,
+      1
+     ]
+    ],
+    "Q4": [
+     [
+      "2d(5)",
+      "Engine Inoperative Trim 1",
+      "2.d.5",
+      1,
+      1,
+      23,
+      1
+     ],
+     [
+      "2d(5)",
+      "Engine Inoperative Trim 2",
+      "2.d.5",
+      2,
+      1,
+      23,
+      2
+     ],
+     [
+      "2d(6)",
+      "Rudder Response (Left)",
+      "2.d.6",
+      1,
+      1,
+      11,
+      1
+     ],
+     [
+      "2d(6)",
+      "Rudder Response (Right)",
+      "2.d.6",
+      1,
+      2,
+      11,
+      1
+     ],
+     [
+      "2d(7c)",
+      "Dutch Roll 1",
+      "2.d.7",
+      1,
+      1,
+      10,
+      1
+     ],
+     [
+      "2d(7c)",
+      "Dutch Roll 2",
+      "2.d.7",
+      2,
+      1,
+      10,
+      2
+     ],
+     [
+      "2d(8)",
+      "Steady State Sideslip (dir 1)",
+      "2.d.8",
+      1,
+      1,
+      15,
+      1
+     ],
+     [
+      "2d(8)",
+      "Steady State Sideslip (dir 2)",
+      "2.d.8",
+      1,
+      2,
+      15,
+      1
+     ]
+    ]
+   }
+  },
+  "TRC4000": {
+   "serial": "TRC4000-C172G-31",
+   "title": "TRC4000-C172G-31 \u2014 Generic SEP (C172S), FNPT II",
+   "category": "A",
+   "level": "FNPT II",
+   "class": "Generic SEP",
+   "engines": 1,
+   "landingGear": "fixed",
+   "ruleSet": "CS-FSTD(A) Issue 2",
+   "coqValidTo": "30 June 2027",
+   "testMode": "Automatic (CLS2 off)",
+   "reader": {
+    "type": "nyaplane-vs23",
+    "columns": 82
+   },
+   "mqtg": {
+    "label": "Version 3",
+    "recorded": "2026-06-09",
+    "refs": {
+     "10_Conf_1": {
+      "sha256": "af3f79c14c53398aba4957296c8152f73302674c489dfc849bd467c7fa3488df",
+      "bytes": 1040747,
+      "rows": 1249,
+      "cols": 82,
+      "flap": 0,
+      "mass": 977.1,
+      "cg": 0.99
+     },
+     "10_Conf_2": {
+      "sha256": "c464c97a8d45851cebc00de789c81ea98c5521cf583463a298835cf96354ceee",
+      "bytes": 1039449,
+      "rows": 1249,
+      "cols": 82,
+      "flap": 20,
+      "mass": 977.1,
+      "cg": 1.01
+     },
+     "11_Conf_1": {
+      "sha256": "9bd1a3e70315fd126b36d8233bd5d58fbb50090d7420277e227963de28c6b307",
+      "bytes": 2081279,
+      "rows": 2498,
+      "cols": 82,
+      "flap": 20,
+      "mass": 1071.4,
+      "cg": 1
+     },
+     "12_Conf_1": {
+      "sha256": "49c30b3ecf11d06153dcd83fde07096af293866639c254e1a836081db6aea5a8",
+      "bytes": 1186488,
+      "rows": 1427,
+      "cols": 82,
+      "flap": 0,
+      "mass": 1094.4,
+      "cg": 1.02
+     },
+     "12_Conf_2": {
+      "sha256": "b0da58db9ea84fe49fbe1d931b2d82cfea54832fecf011797fc986a3a8a7026c",
+      "bytes": 1316540,
+      "rows": 1578,
+      "cols": 82,
+      "flap": 0,
+      "mass": 1094.4,
+      "cg": 1
+     },
+     "12_Conf_3": {
+      "sha256": "dd7b32ddbd32c1e4c0551d335742cd40f45bd663339861d922445440574f3533",
+      "bytes": 1660411,
+      "rows": 1993,
+      "cols": 82,
+      "flap": 20,
+      "mass": 1094.4,
+      "cg": 1
+     },
+     "13_Conf_1": {
+      "sha256": "b7f5896131c0dc6baa86731241b0dbfa896d4ad4475fb12388dde50c2429f394",
+      "bytes": 2089015,
+      "rows": 2498,
+      "cols": 82,
+      "flap": 0,
+      "mass": 1006,
+      "cg": 1.03
+     },
+     "13_Conf_2": {
+      "sha256": "b9a5b650c5aed0d0967613f04ff7166300f430f2409556255fda17ce7a851eaf",
+      "bytes": 2084779,
+      "rows": 2498,
+      "cols": 82,
+      "flap": 20,
+      "mass": 1006,
+      "cg": 0.98
+     },
+     "15_Conf_1": {
+      "sha256": "5f74d62c3e746a212929e13997614071edb54a8a8d32102a9d803bc26d0c4b1a",
+      "bytes": 14396143,
+      "rows": 17274,
+      "cols": 82,
+      "flap": 20,
+      "mass": 1092.9,
+      "cg": 1.01
+     },
+     "16_Conf_1": {
+      "sha256": "50a34cf2f2b02192965f6cbacbd5eeffd036b2fb8689c3459ef231590aa0d9a3",
+      "bytes": 2917527,
+      "rows": 3498,
+      "cols": 82,
+      "flap": 0,
+      "mass": 1060.7,
+      "cg": 1.02
+     },
+     "16_Conf_2": {
+      "sha256": "2d492bb86842690311f57f00bbf7037426530d1f043b78e0948f3c37e366660f",
+      "bytes": 2916050,
+      "rows": 3498,
+      "cols": 82,
+      "flap": 20,
+      "mass": 1060.7,
+      "cg": 0.98
+     },
+     "17_Conf_1": {
+      "sha256": "c3e7e2d84a44835ac01fbe246837220d98fa818c078b6e3c97b6f3e87484fb97",
+      "bytes": 15240452,
+      "rows": 18250,
+      "cols": 82,
+      "flap": 20,
+      "mass": 1053.1,
+      "cg": 1.02
+     },
+     "19_Conf_1": {
+      "sha256": "8b80dd08556d3b870406de566f2c2f3a0b7bd6b063c5e08a6bada213125cf083",
+      "bytes": 3258645,
+      "rows": 3899,
+      "cols": 82,
+      "flap": 0,
+      "mass": 1115.9,
+      "cg": 1.01
+     },
+     "1_Conf_1": {
+      "sha256": "ebfb61c93935a09b98577fbaaa20988dd5e5a58eec1ef705a6806d3aa2f25dad",
+      "bytes": 624666,
+      "rows": 749,
+      "cols": 82,
+      "flap": 0,
+      "mass": 1038.3,
+      "cg": 0.99
+     },
+     "1_Conf_2": {
+      "sha256": "6f2e8c18a9dce0bd9d2976f10a657a7adbe0b0ccc0baa63ad9757c328f419163",
+      "bytes": 623917,
+      "rows": 749,
+      "cols": 82,
+      "flap": 20,
+      "mass": 1038.3,
+      "cg": 1.03
+     },
+     "20_Conf_1": {
+      "sha256": "2031665fc950d174db81db97b97c9e9f41c582d0d22b23c579171bd39946a7a5",
+      "bytes": 1666273,
+      "rows": 1998,
+      "cols": 82,
+      "flap": 0,
+      "mass": 1115.9,
+      "cg": 1.01
+     },
+     "24_Conf_1": {
+      "sha256": "a2f8bcaae2bcea58d06ba9fbd6ab9ff9fe1d8f490b85bac690714f694f25219e",
+      "bytes": 2084897,
+      "rows": 2498,
+      "cols": 82,
+      "flap": 20,
+      "mass": 1074,
+      "cg": 1
+     },
+     "2_Conf_1": {
+      "sha256": "d2bd35d49867ab3ee3446ad73c367e8d929efdce55fd2cca33c93dc4494a0824",
+      "bytes": 4159489,
+      "rows": 4999,
+      "cols": 82,
+      "flap": 0,
+      "mass": 1093.8,
+      "cg": 1.01
+     },
+     "5_Conf_1": {
+      "sha256": "5abe1b15ab4c3f20cc8750655bc4bab4da062909ddabe5cb827cffebc41971cb",
+      "bytes": 1042028,
+      "rows": 1249,
+      "cols": 82,
+      "flap": 2.27,
+      "mass": 1100.3,
+      "cg": 1.02
+     },
+     "5_Conf_2": {
+      "sha256": "700bc96ac4a2e0bcac54cba0cfc7bb733d618b3100e164bffefe47e0a35ca118",
+      "bytes": 1044214,
+      "rows": 1249,
+      "cols": 82,
+      "flap": 24.92,
+      "mass": 1100.3,
+      "cg": 0.99
+     },
+     "6_Conf_1": {
+      "sha256": "5e97462c63a1915dba293f5c03893238063a89978efb7b43f743fb9b0a48beb0",
+      "bytes": 1040122,
+      "rows": 1249,
+      "cols": 82,
+      "flap": 20,
+      "mass": 925.4,
+      "cg": 1.03
+     },
+     "7_Conf_1": {
+      "sha256": "7a51c79f32330e5367fcee2e82077fa52acc0d7e87d01a4169ba6e4ca3c9fb88",
+      "bytes": 1042035,
+      "rows": 1249,
+      "cols": 82,
+      "flap": 0,
+      "mass": 1082,
+      "cg": 1
+     },
+     "8_Conf_1": {
+      "sha256": "84ef90c3c3be7e75b25ea176662bc25e22a0c73a502a47cb8f4687007a23e04f",
+      "bytes": 5010601,
+      "rows": 5999,
+      "cols": 82,
+      "flap": 0,
+      "mass": 1023,
+      "cg": 1
+     },
+     "9_Conf_1": {
+      "sha256": "e5b40ab2fa17170cd5394f99fdcdc39e3550087cb40479895d2b48535f96d05e",
+      "bytes": 7995406,
+      "rows": 9580,
+      "cols": 82,
+      "flap": 0,
+      "mass": 1068.9,
+      "cg": 1.02
+     }
+    },
+    "definitionFiles": {
+     "QtG_data.csv": "1985cb32c86e07bb724a3853541448cd01e9f6e37da25f8c1298afe4b1e05235",
+     "MassIni.csv": "2b80f90ec2d855215063288c15f4ff8258694e90f1a68b4e2e71aebbac0f4633",
+     "WeatherIni.csv": "d4bc3855833b7406a21b7daf76ab7f7406489635de783b20340f489dbf03e1b5"
+    }
+   },
+   "quarters": {
+    "Q1": [
+     [
+      "1c(1)",
+      "Normal Climb (All Engines Operating)",
+      "1.c.1",
+      1,
+      1,
+      2,
+      1
+     ],
+     [
+      "1f(1)",
+      "Engine Acceleration",
+      "1.f.1&2",
+      1,
+      1,
+      20,
+      1
+     ],
+     [
+      "1f(2)",
+      "Engine Deceleration",
+      "1.f.1&2",
+      1,
+      2,
+      20,
+      1
+     ],
+     [
+      "2a(8a)",
+      "Throttle Lever vs. Engine RPM",
+      "2.a.8",
+      1,
+      1,
+      19,
+      1
+     ],
+     [
+      "2c(1a)",
+      "Power Change Dynamics (Approach)",
+      "2.c.1",
+      1,
+      1,
+      6,
+      1
+     ],
+     [
+      "2c(2a1)",
+      "Flap Change Dynamics (Take-off)",
+      "2.c.2",
+      1,
+      1,
+      5,
+      1
+     ],
+     [
+      "2c(2c1)",
+      "Flap Change Dynamics (Landing)",
+      "2.c.2",
+      2,
+      1,
+      5,
+      2
+     ],
+     [
+      "2c(5a)",
+      "Longitudinal Trim (Cruise)",
+      "2.c.5",
+      1,
+      1,
+      1,
+      1
+     ],
+     [
+      "2c(5a)",
+      "Longitudinal Trim (Approach)",
+      "2.c.5",
+      2,
+      1,
+      1,
+      2
+     ]
+    ],
+    "Q2": [
+     [
+      "2c(6a)",
+      "Long. Manoeuvring Stability (Cruise, Left)",
+      "2.c.6",
+      1,
+      1,
+      16,
+      1
+     ],
+     [
+      "2c(6a)",
+      "Long. Manoeuvring Stability (Cruise, Right)",
+      "2.c.6",
+      1,
+      2,
+      16,
+      1
+     ],
+     [
+      "2c(6c)",
+      "Long. Manoeuvring Stability (Approach, Left)",
+      "2.c.6",
+      2,
+      1,
+      16,
+      2
+     ],
+     [
+      "2c(6c)",
+      "Long. Manoeuvring Stability (Approach, Right)",
+      "2.c.6",
+      2,
+      2,
+      16,
+      2
+     ],
+     [
+      "2c(7c)",
+      "Longitudinal Static Stability (Approach)",
+      "2.c.7",
+      1,
+      1,
+      17,
+      1
+     ],
+     [
+      "2c(8b1)",
+      "Stall Characteristics (Climb)",
+      "2.c.8",
+      1,
+      1,
+      12,
+      1
+     ],
+     [
+      "2c(8b2)",
+      "Stall Characteristics (High Altitude)",
+      "2.c.8",
+      2,
+      1,
+      12,
+      2
+     ],
+     [
+      "2c(8b3)",
+      "Stall Characteristics (Approach)",
+      "2.c.8",
+      3,
+      1,
+      12,
+      3
+     ]
+    ],
+    "Q3": [
+     [
+      "2c(9)",
+      "Phugoid Dynamics (Cruise)",
+      "2.c.9",
+      1,
+      1,
+      8,
+      1
+     ],
+     [
+      "2c(10)",
+      "Short Period Dynamics (Cruise)",
+      "2.c.10",
+      1,
+      1,
+      7,
+      1
+     ],
+     [
+      "2d(2a)",
+      "Roll Response (Rate, Cruise) 1",
+      "2.d.2",
+      1,
+      1,
+      13,
+      1
+     ],
+     [
+      "2d(2a)",
+      "Roll Response (Rate, Cruise) 2",
+      "2.d.2",
+      1,
+      2,
+      13,
+      1
+     ],
+     [
+      "2d(2c)",
+      "Roll Response (Rate, Approach) 1",
+      "2.d.2",
+      2,
+      1,
+      13,
+      2
+     ],
+     [
+      "2d(2c)",
+      "Roll Response (Rate, Approach) 2",
+      "2.d.2",
+      2,
+      2,
+      13,
+      2
+     ],
+     [
+      "2d(3c)",
+      "Step Input of Roll Controller (Approach) 1",
+      "2.d.3",
+      1,
+      1,
+      24,
+      1
+     ],
+     [
+      "2d(3c)",
+      "Step Input of Roll Controller (Approach) 2",
+      "2.d.3",
+      1,
+      2,
+      24,
+      1
+     ],
+     [
+      "2d(4a1)",
+      "Spiral Stability (Cruise, Left)",
+      "2.d.4",
+      1,
+      1,
+      9,
+      1
+     ],
+     [
+      "2d(4a1)",
+      "Spiral Stability (Cruise, Right)",
+      "2.d.4",
+      1,
+      2,
+      9,
+      1
+     ]
+    ],
+    "Q4": [
+     [
+      "2d(6c)",
+      "Rudder Response (Approach, Left)",
+      "2.d.6",
+      1,
+      1,
+      11,
+      1
+     ],
+     [
+      "2d(6c)",
+      "Rudder Response (Approach, Right)",
+      "2.d.6",
+      1,
+      2,
+      11,
+      1
+     ],
+     [
+      "2d(7c)",
+      "Dutch Roll (Cruise)",
+      "2.d.7",
+      1,
+      1,
+      10,
+      1
+     ],
+     [
+      "2d(7c)",
+      "Dutch Roll (Approach)",
+      "2.d.7",
+      2,
+      1,
+      10,
+      2
+     ],
+     [
+      "2d(8c)",
+      "Steady State Sideslip (Approach, Right)",
+      "2.d.8",
+      1,
+      1,
+      15,
+      1
+     ],
+     [
+      "2d(8c)",
+      "Steady State Sideslip (Approach, Left)",
+      "2.d.8",
+      1,
+      2,
+      15,
+      1
+     ]
+    ]
+   }
+  }
+ }
+}
