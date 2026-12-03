@@ -19,13 +19,31 @@ const SYS = [['settings', 'Settings'], ['help', 'How to use FRS']];
 const PAGES = { dashboard: Dashboard, sim: SimWorkspace, reports: Reports, library: Library, explorer: Explorer, audit: Audit, backup: Backup, settings: Settings, help: Help };
 
 export function Brand({ light }) {
+  // The wordmark is set in Corsiva at the largest size that fits beside the bird; if the font is
+  // missing or wider on this PC, it is shrunk to fit instead of being cut off.
+  const box = useRef(null);
+  const wm = useRef(null);
+  useEffect(() => {
+    const fit = () => {
+      const b = box.current; const w = wm.current;
+      if (!b || !w) return;
+      w.style.fontSize = '';
+      let size = parseFloat(getComputedStyle(w).fontSize);
+      const room = b.clientWidth;
+      while (size > 14 && w.scrollWidth > room) { size -= 1; w.style.fontSize = `${size}px`; }
+    };
+    fit();
+    document.fonts?.ready?.then(fit);
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, []);
   return (
     <div class={`brandmark ${light ? 'light' : ''}`}>
       {light
         ? <img src="img/llfa_bird_gate@1x.png" srcset="img/llfa_bird_gate@1x.png 1x, img/llfa_bird_gate@2x.png 2x, img/llfa_bird_gate@3x.png 3x" width="80" height="121" alt="Layang Layang Flying Academy" />
         : <img src="img/llfa_bird_rail@1x.png" srcset="img/llfa_bird_rail@1x.png 1x, img/llfa_bird_rail@2x.png 2x, img/llfa_bird_rail@3x.png 3x, img/llfa_bird_rail@4x.png 4x" width="52" height="79" alt="Layang Layang Flying Academy" />}
-      <div>
-        <span class="wordmark">Layang Layang<br />Flying Academy</span>
+      <div class="wordbox" ref={box}>
+        <div class="wordmark" ref={wm}>Layang Layang<br />Flying Academy</div>
       </div>
     </div>
   );

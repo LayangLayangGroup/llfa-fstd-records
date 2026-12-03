@@ -45,8 +45,8 @@ a { color: var(--info); }
 /* ---------- shell ---------- */
 .shell { display: grid; grid-template-columns: 256px 1fr; height: 100%; }
 .rail { background: var(--rail); color: #c9d2e3; display: flex; flex-direction: column; min-height: 0; }
-.rail .brand b { display: block; color: #fff; font-weight: 600; font-size: 14px; letter-spacing: 0.01em; }
-.rail .brand span { display: block; font-size: 11.5px; color: #9fabc2; }
+
+
 .rail nav { padding: 10px 8px; overflow: auto; flex: 1; }
 .rail .group { font-size: 11px; color: #7583a0; padding: 14px 10px 4px; }
 .rail button.nav { display: flex; width: 100%; align-items: center; gap: 10px; text-align: left; padding: 7px 10px; border: 0; background: transparent; color: inherit; border-radius: 5px; cursor: pointer; position: relative; }
@@ -221,6 +221,8 @@ table.log td.num { font-variant-numeric: tabular-nums; }
 .rail .brand { display: block; padding: 0; border-bottom: 1px solid #1f2d50; }
 .brandmark { display: flex; align-items: center; gap: 10px; background: transparent; padding: 18px 16px 14px; }
 .brandmark img { width: 52px; height: 79px; flex: none; display: block; }
+.brandmark .wordbox { flex: 1; min-width: 0; overflow: hidden; }
+.brandmark .wordmark { display: inline-block; }
 /* Corsiva is already a script face: no synthetic bold or italic, which smears it */
 .brandmark .wordmark { font-family: var(--wordmark); color: #fbf6ea; font-size: 28px; line-height: 1.0; white-space: nowrap; font-style: normal; font-weight: 400; font-synthesis: none; letter-spacing: 0.01em; text-rendering: geometricPrecision; -webkit-font-smoothing: auto; text-shadow: 0 1px 1px rgba(0, 0, 0, 0.45); }
 .brandmark.light { padding: 0; display: inline-flex; gap: 18px; }
