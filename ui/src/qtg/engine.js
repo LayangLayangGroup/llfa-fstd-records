@@ -92,17 +92,30 @@ export function findBase(files, dev, want = 'Cur') {
 
 /** What an MQTG folder holds, matched against the approved fingerprints in the device profile. */
 export function mqtgPlan(files, dev) {
-  const { base } = findBase(files, dev, 'Ref');
-  if (base === null) return { ok: false, why: 'No "QTG Data\\AQTG Results Ref" folder (MQTG reference data) found in this folder.' };
+  // Reference data sits in "<copy>/QTG Data/AQTG Results Ref/" (NyaPlane layout) or directly in
+  // "<copy>/AQTG Results Ref/" (an MQTG copy kept without the QTG Data level, e.g. "Official MQTG Data").
+  const dirs = new Set();
+  for (const f of files) {
+    const i = f.rel.lastIndexOf('AQTG Results Ref/');
+    if (i >= 0 && (i === 0 || f.rel[i - 1] === '/') && !f.rel.slice(i + 17).includes('/')) dirs.add(f.rel.slice(0, i));
+  }
+  if (!dirs.size) return { ok: false, why: 'No "AQTG Results Ref" folder (MQTG reference data) found in this folder.' };
+  const list = [...dirs].sort((a, b) => a.length - b.length);
+  let dataDir = list[0];
+  if (list.length > 1) {
+    const pref = dev?.reader?.preferSet ? `/${dev.reader.preferSet}/` : dev?.reader?.aircraftSelection === '1' ? '/SEP/' : '/MEP/';
+    dataDir = list.find((x) => `/${x}`.includes(pref)) || dataDir;
+  }
+  const base = dataDir.endsWith('QTG Data/') ? dataDir.slice(0, -9) : dataDir;
   const byRel = new Map(files.map((f) => [f.rel, f]));
   const refs = [];
   const missing = [];
   for (const k of Object.keys(dev.mqtg.refs)) {
-    const f = byRel.get(`${base}QTG Data/AQTG Results Ref/AQTG_ManNr_${k}.txt`);
+    const f = byRel.get(`${dataDir}AQTG Results Ref/AQTG_ManNr_${k}.txt`);
     if (f) refs.push({ k, f }); else missing.push(k);
   }
   const pdfs = files.filter((f) => f.rel.startsWith(`${base}QTG Plots/`) && /^MQTG_/i.test(fname(f.rel)) && PDF_RE.test(fname(f.rel)));
-  const defs = DEF_FILES.map((n) => byRel.get(`${base}QTG Data/${n}`)).filter(Boolean);
+  const defs = DEF_FILES.map((n) => byRel.get(`${dataDir}${n}`) || byRel.get(`${base}QTG Data/${n}`)).filter(Boolean);
   // MQTG plots may sit beside the data in another folder of the same copy
   const morePdfs = pdfs.length ? [] : files.filter((f) => /^MQTG_/i.test(fname(f.rel)) && PDF_RE.test(fname(f.rel)));
   return { ok: true, base, refs, missing, pdfs: pdfs.length ? pdfs : morePdfs, defs };

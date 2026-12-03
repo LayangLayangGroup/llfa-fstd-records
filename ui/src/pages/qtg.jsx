@@ -47,7 +47,7 @@ function MqtgImport({ sim, dev, onClose, onDone }) {
   const [label, setLabel] = useState(dev.mqtg.label || '');
   const [date, setDate] = useState(dev.mqtg.recorded || todayIso());
   const choose = async () => {
-    const p = await pick({ directory: true, title: `Approved MQTG folder for ${sim} (holds QTG Data\\AQTG Results Ref and QTG Plots)` });
+    const p = await pick({ directory: true, title: `Approved MQTG folder for ${sim} (holds AQTG Results Ref and QTG Plots)` });
     if (!p) return;
     setErr(''); setSt(null); setBusy('Reading the folder…');
     try {

@@ -26,3 +26,4 @@ jobs:
           npm ci --no-audit --no-fund
           node build.mjs
           node tests/forms.test.mjs
+          node tests/mqtg-plan.test.mjs
