@@ -145,7 +145,7 @@ pub fn check_password(pw: &str, hash: &str) -> bool {
 
 const OPEN_CMDS: &[&str] = &["app_state", "setup_root", "open_root", "setup_split", "connect_split", "inspect_folder", "setup_hints", "create_first_admin", "login", "logout", "suggest_roots", "flush"];
 const ADMIN_CMDS: &[&str] = &[
-    "user_create", "user_update", "user_reset_password", "handover", "sim_update", "settings_set", "programme_update", "programme_add",
+    "user_create", "user_update", "user_reset_password", "handover", "records_close", "sim_update", "settings_set", "programme_update", "programme_add",
 ];
 
 impl App {
@@ -292,6 +292,7 @@ impl App {
             "setup_hints" => self.setup_hints(),
             "flush" => Ok(json!({"ok": true, "snapshot_error": *self.snap_error.borrow()})),
             "handover" => self.handover(a),
+            "records_close" => self.records_close(),
             "mirror_sync" => {
                 let r = self.mirror_sync()?;
                 self.snapshot(true)?;
@@ -472,6 +473,21 @@ impl App {
             Ok(id)
         })?;
         self.load_user(id)?;
+        self.app_state()
+    }
+
+    /// Leaves the open records (nothing is changed or deleted) and returns to the set-up screen,
+    /// to start new records or connect other ones.
+    fn records_close(&mut self) -> R<Value> {
+        let lay = self.layout()?.to_json();
+        self.log("records_closed", "system", "", json!({"layout": lay, "reason": "Switched to other records on this computer"}))?;
+        let _ = self.snapshot(true);
+        self.db = None;
+        self.lay = None;
+        self.root = None;
+        self.user = None;
+        fs::create_dir_all(&self.config_dir).map_err(e)?;
+        fs::write(self.config_file(), "{}").map_err(e)?;
         self.app_state()
     }
 

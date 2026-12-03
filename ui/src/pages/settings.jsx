@@ -107,7 +107,7 @@ function Person() {
 }
 
 function System({ data }) {
-  const { toast, version, snapshot_error } = useApp();
+  const { toast, version, snapshot_error, onState } = useApp();
   const [auto, setAuto] = useState(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => { autostart().then(setAuto).catch(() => {}); }, []);
@@ -125,6 +125,11 @@ function System({ data }) {
         <dt>Network</dt><dd>FRS itself makes no network connections. Google Drive for desktop uploads the folders to each simulator's Google account.</dd>
       </dl>
       {snapshot_error && <div class="errbox" style={{ marginTop: 10 }}>{snapshot_error}</div>}
+      <div class="sheet pad" style={{ marginTop: 14, background: 'var(--paper, #fafbfc)' }}>
+        <h3 style={{ marginTop: 0 }}>Use other records on this computer</h3>
+        <p class="small muted">Goes back to the set-up screen to start new records (for example in the simulators' Google Drives) or connect existing ones. The records open now are not changed or deleted; you can open them again later from the set-up screen.</p>
+        <button class="btn" onClick={async () => { if (!confirm('Close these records and go to the set-up screen? Nothing is deleted.')) return; try { const s = await call('records_close'); onState(s); } catch (e) { toast(e.message, true); } }}>Set up new records or connect other records…</button>
+      </div>
       {L.mode === 'split' && <button class="btn" style={{ marginTop: 12 }} disabled={busy} onClick={async () => { setBusy(true); try { const r = await call('mirror_sync'); toast(`Google Drive copies up to date${r.copied ? ` (${r.copied} file(s) copied to the second Department folder)` : ''}${r.different?.length ? `. ${r.different.length} file(s) differ: run Audit & integrity` : ''}`, !!r.different?.length); } catch (e) { toast(e.message, true); } setBusy(false); }}>Bring the Google Drive copies up to date</button>}
       {isDesktop && auto !== null && (
         <label class="f check" style={{ marginTop: 14 }}><input type="checkbox" checked={auto} onChange={async (e) => { const on = e.currentTarget.checked; try { await autostart(on); setAuto(on); toast(on ? 'FRS will open when Windows starts, with today\'s reminders' : 'FRS will not open at start-up'); } catch (x) { toast(String(x), true); } }} /><span>Open FRS when Windows starts, so reminders show every morning</span></label>

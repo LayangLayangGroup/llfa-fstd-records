@@ -432,3 +432,17 @@ fn split_by_simulator_and_handover() {
     let rep = ok(&mut app2, "integrity_check", json!({}));
     assert_eq!(rep["report"]["ok"], true, "{}", rep["report"]);
 }
+
+#[test]
+fn close_records_returns_to_setup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = tmp.path().join("cfg");
+    let mut app = App::new(cfg.clone());
+    ok(&mut app, "setup_root", json!({"root": tmp.path().join("old").to_string_lossy()}));
+    ok(&mut app, "create_first_admin", json!({"full_name": "Mohamad Shakirin b Abdullah", "short_name": "Shakirin"}));
+    let st = ok(&mut app, "records_close", json!({}));
+    assert!(st["root"].is_null() && st["user"].is_null());
+    let app2 = App::new(cfg);
+    assert!(app2.root.is_none(), "a restart shows the set-up screen");
+    assert!(tmp.path().join("old/00_System/frs.db").is_file(), "the old records are untouched");
+}
