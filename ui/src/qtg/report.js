@@ -192,13 +192,15 @@ export async function genQtgReport(o) {
       sub = ra.map((c) => [c.label, c.tolTxt, c.m, c.q, c.dev, !c.pass]);
       const climbTh = (r.p2.checks || []).find((c) => c.kind === 'th' && /^Airspeed vs/.test(c.label));
       if (climbTh) sub.push(['Airspeed vs. time', climbTh.tolTxt, 'Time history', 'Time history', climbTh.pass ? 'Within band throughout' : x.decided ? 'Checker flag - see note *' : 'Outside band', !climbTh.pass]);
+    } else if (r.p2?.basis === 'report') {
+      sub = [[r.p2.title || r.desc, r.p2.tolTxt || '', 'See plot', 'See plot', x?.decided ? `Plot review: ${x.decided.res} *` : 'Plot review needed', x?.res !== 'PASS']];
     } else if (r.p2) {
       const ok = (r.p2.checks || []).filter((c) => c.kind !== 'info').every((c) => c.pass);
       const vals = (r.p2.checks || []).filter((c) => c.kind === 'val');
       if (vals.length) sub = vals.map((c) => [c.label, c.tolTxt, c.m, c.q, c.dev, !c.pass]);
       else sub = [[r.p2.title || '', r.p2.tolTxt || '', 'Time history', 'Time history', ok ? 'Within band throughout' : x.decided ? 'Checker flag - see note *' : 'Outside band', !ok && !x.decided]];
     } else sub = [['-', '-', '-', '-', '-', false]];
-    if (x?.decided) decNotes.push(`* No. ${no}, ${r.csRef}: ${(r.p2?.checks || []).some((c) => c.kind !== 'info' && !c.pass) ? 'checker data check outside tolerance' : 'not confirmed by both NyaPlane and the checker'}; reviewer decision ${x.decided.res}: ${x.decided.note}`);
+    if (x?.decided) decNotes.push(`* No. ${no}, ${r.csRef}: ${r.p2?.basis === 'report' ? 'checked from the report only, plots compared by the reviewer' : (r.p2?.checks || []).some((c) => c.kind !== 'info' && !c.pass) ? 'checker data check outside tolerance' : 'not confirmed by both NyaPlane and the checker'}; reviewer decision ${x.decided.res}: ${x.decided.note}`);
     const res = x ? x.res : r.status;
     P.block(wr,
       [C(no, { align: 'center' }), C(r.csRef, { align: 'center' }), C(`${r.desc}${cfgText(run, dev, r)}`)],
@@ -232,8 +234,8 @@ export async function genQtgReport(o) {
   const counts = { OK: 0, CHECK: 0, FLAG: 0 };
   run.rows.forEach((r) => counts[r.status]++);
   P.row(wk, [L('FSTD'), C(dev.title), L('QTG / MQTG'), C(`NyaPlane VS23, QTG Version No. ${run.qtgVersion || '?'} (MQTG ${run.mqtgLabel}${run.mqtgFiled ? ', filed in FRS' : ', taken from the run folder'})`)]);
-  P.row(wk, [L('Run'), C(`${d.label || '-'} - ${d.purpose || 'Recurrent QTG (quarterly block)'}${d.note ? `\n${d.note}` : ''}`), L(`${q} data recorded`), C(`${fmt(run.from)} - ${fmt(run.to)}`)]);
-  P.row(wk, [L('MQTG reference in run folder'), C(`${run.refOk} of ${run.refTotal} files identical to the approved MQTG (SHA-256)${run.refMiss.length ? `; ${run.refMiss.length} not in the folder` : ''}${run.refBad.length ? `; DIFFERENT: ${run.refBad.join(', ')}` : ''}`, { fill: run.refBad.length ? BADC : run.refMiss.length ? CHKC : OKC }), L('NyaPlane selection'), C(dev.reader.aircraftSelection ? (run.mode === dev.reader.aircraftSelection ? `Selection ${run.mode} (as qualified)` : run.mode || 'not found') : 'n/a (single aircraft)')]);
+  P.row(wk, [L('Run'), C(`${d.label || '-'} - ${d.purpose || 'Recurrent QTG (quarterly block)'}${d.note ? `\n${d.note}` : ''}`), L(run.reportOnly ? `${q} reports printed` : `${q} data recorded`), C(`${fmt(run.from)} - ${fmt(run.to)}`)]);
+  P.row(wk, [L('MQTG reference in run folder'), run.reportOnly ? C('Not verifiable: reports only (no raw AQTG data in the folder). Configuration in each report checked against the approved MQTG.', { fill: CHKC }) : C(`${run.refOk} of ${run.refTotal} files identical to the approved MQTG (SHA-256)${run.refMiss.length ? `; ${run.refMiss.length} not in the folder` : ''}${run.refBad.length ? `; DIFFERENT: ${run.refBad.join(', ')}` : ''}`, { fill: run.refBad.length ? BADC : run.refMiss.length ? CHKC : OKC }), L('NyaPlane selection'), C(dev.reader.aircraftSelection ? (run.mode === dev.reader.aircraftSelection ? `Selection ${run.mode} (as qualified)` : run.mode || 'not found') : 'n/a (single aircraft)')]);
   P.row(wk, [L('Test-definition files'), C(Object.entries(run.defs).map(([k, v]) => `${k}: ${v.status}${v.modified ? ` (${fmt(v.modified)})` : ''}`).join('   '), { span: 3 })]);
   P.row(wk.slice(0, 1).concat([wk[1] + wk[2] + wk[3]]), [L('Source folder'), C(run.source, { it: true })]);
   P.y += 5;
@@ -263,7 +265,10 @@ export async function genQtgReport(o) {
       if (needsDecision(r)) P.row(wc, [C(''), C(`Reviewer decision: ${dd.res && dd.note ? `${dd.res} - ${dd.note}` : 'NOT DECIDED'}`, { span: 7, bold: true, fill: dd.res ? undefined : CHKC })], th3);
     }
     P.y += 3;
-    for (const ln of P.wrap('Result Analysis values are copied from the NyaPlane report and judged against CS-FSTD(A) Issue 2, AMC1 FSTD(A).300(b)(3) (FNPT II; where two tolerances are given the less restrictive is used, except Tt which is +/-10% only). Time-history, snapshot and dynamic checks are computed from the approved MQTG reference data and the run data; the data column mapping is provisional until confirmed by the QTG software maker. A checker finding that disagrees with NyaPlane is never resolved automatically: it is shown as REVIEW and needs a reviewer decision with a reason (marked *).', 6.3, W - 2 * M)) { if (P.y > H - M - 20) P.page(); P.text(ln, M, P.y, 6.3, { color: GREY }); P.y += 7.6; }
+    const basisTxt = run.reportOnly
+      ? 'Checked from the NyaPlane reports only (the raw AQTG data of this run was not available). Result Analysis values are copied from the NyaPlane report and judged against CS-FSTD(A) Issue 2, AMC1 FSTD(A).300(b)(3) (FNPT II; where two tolerances are given the less restrictive is used, except Tt which is +/-10% only). Tests without a complete Result Analysis were judged by the reviewer comparing the QTG and MQTG plots (marked *). Configuration (flaps, mass, CG) in each report was compared with the approved MQTG report.'
+      : null;
+    for (const ln of P.wrap(basisTxt || 'Result Analysis values are copied from the NyaPlane report and judged against CS-FSTD(A) Issue 2, AMC1 FSTD(A).300(b)(3) (FNPT II; where two tolerances are given the less restrictive is used, except Tt which is +/-10% only). Time-history, snapshot and dynamic checks are computed from the approved MQTG reference data and the run data; the data column mapping is provisional until confirmed by the QTG software maker. A checker finding that disagrees with NyaPlane is never resolved automatically: it is shown as REVIEW and needs a reviewer decision with a reason (marked *).', 6.3, W - 2 * M)) { if (P.y > H - M - 20) P.page(); P.text(ln, M, P.y, 6.3, { color: GREY }); P.y += 7.6; }
   }
   P.y += 6;
   if (P.y > H - M - 110) P.page();

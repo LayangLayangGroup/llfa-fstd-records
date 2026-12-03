@@ -30,7 +30,8 @@ export default function Help() {
       <p>The <b>QTG</b> tab lists the tests planned for Q1–Q4 of the qualification year (Q1 Jun–Aug, Q2 Sep–Nov, Q3 Dec–Feb, Q4 Mar–May).</p>
       <ol>
         <li><b>Once:</b> QTG → <b>Approved MQTG</b> → <b>File the approved MQTG…</b> and choose the qualified MQTG folder (reference data and MQTG plots). FRS only accepts it if every reference file matches the approved fingerprints.</li>
-        <li>Run the quarter's tests in NyaPlane and copy the NyaPlane folder (QTG Data and QTG Plots) from the simulator PC to the laptop.</li>
+        <li>Run the quarter's tests in NyaPlane. Straight after the run, copy the NyaPlane aircraft folder (QTG Data and QTG Plots) from the simulator PC to the laptop: the next run overwrites the raw data. With the raw data FRS recomputes every tolerance itself.</li>
+        <li>If you only have the quarter's QTG report PDFs (for example an older quarter), FRS can still check them: it reads each report (result, S/N, date, flaps, mass, CG, Result Analysis values). Tests without a full Result Analysis show REVIEW: compare the QTG plot with the MQTG plot and record your decision.</li>
         <li>QTG → <b>Check & file Qn…</b> (or <b>Check a QTG run…</b>) → choose that folder → choose the quarter → <b>Check</b>.</li>
         <li>Each test shows PASS / FAIL / REVIEW / INVALID. Give a decision and reason for any REVIEW; re-run any INVALID test; raise an F08 for any FAIL.</li>
         <li><b>Preview report</b>, then <b>Generate report and file</b>. FRS files the LLFA-SIM-F03A results summary and check record (PDF), the results, and the data and NyaPlane report of each test, and ticks the quarter's checklist item. Print the PDF for signature and file the signed scan on the item.</li>

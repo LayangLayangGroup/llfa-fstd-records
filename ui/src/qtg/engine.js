@@ -11,7 +11,7 @@
 import './p2engine.js';
 
 export const P2 = globalThis.P2;
-export const ENGINE = 'FRS QTG checker 2.0 (QRT 0.3.2 logic; tolerance engine p2engine.js sha256 506acf05)';
+export const ENGINE = 'FRS QTG checker 2.1 (QRT 0.3.2 logic + FRS 2.1 report-only check and phugoid pulse-end; tolerance engine p2engine.js sha256 f724181d)';
 export const PDF_RE = /^(MQTG|QTG)_([0-9]\.[a-z]\.[0-9&]+(?:\.[0-9]+)?) (.+)_conf_(\d+)_dir_(\d+)\.pdf$/i;
 export const LIMITS = { flap: 0.5, massPct: 0.5, cg: 0.02 }; // configuration match limits vs MQTG
 export const MAX_GAP_H = 24; // report / data must belong to the same session
@@ -138,6 +138,59 @@ export function mqtgIndex(cur) {
   return { refs, pdfs, defs, label: info.label || cur.record.linked_id, record: cur.record, folder: cur.folder };
 }
 
+// ---- report-only check (FRS 2.1) -------------------------------------------------------------
+// Quarter folders are often kept as the NyaPlane report PDFs only: the raw AQTG data on the simulator
+// PC is overwritten by the next run. Then FRS judges each test from its report: the "test is
+// successful" statement, the configuration printed in the report against the approved MQTG, and the
+// Result Analysis values against the CS-FSTD(A) tolerances. A test can only PASS this way when the
+// Result Analysis table holds every toleranced parameter of that test; all other tests go to the
+// reviewer (REVIEW) to compare the QTG and MQTG plots and record a decision.
+const RA_GROUP = {
+  '2c(9)': [{ re: /^Period/i, label: 'Phugoid period (s)', tol: { pct: 10, txt: '±10% period' }, need: true }],
+  '2d(7)': [
+    { re: /^Period/i, label: 'Dutch roll period (s)', tol: { abs: 0.5, pct: 10, txt: '±0.5 s or ±10% period' }, need: true },
+    { re: /^Damping ratio/i, label: 'Dutch roll damping ratio', tol: { abs: 0.02, txt: '±0.02 damping ratio (±10% T½ not in the report)' }, need: true, soft: true },
+  ],
+};
+const RA_FULL = { '1f': ['Ti (s)', 'Tt (s)'], '2c(9)': ['Phugoid period (s)'], '2d(7)': ['Dutch roll period (s)', 'Dutch roll damping ratio'] };
+const RA_GENERIC = ['1c', '1f', '2c(8)'];
+const bandOf = (tol, ref) => Math.max(tol.abs ?? 0, tol.pct ? (tol.pct / 100) * Math.abs(ref) : 0);
+const sgnTxt = (v, dp) => `${v > 0 ? '+' : ''}${v.toFixed(dp)}`;
+
+export function reportEval(csRef, qi) {
+  const g = P2.groupOf(csRef);
+  const sp = g && P2.RULESETS['CS-FSTD(A) Issue 2'].spec(g);
+  const out = { basis: 'report', checks: [], notes: [], title: sp?.title || '', tolTxt: sp?.tolTxt || '' };
+  const gk = g && g.startsWith('1c') ? '1c' : g;
+  const rows = qi?.ra?.rows || [];
+  let hard = false; let soft = false;
+  for (const row of rows) {
+    let tl = null;
+    if (RA_GROUP[gk]) tl = RA_GROUP[gk].find((x) => x.re.test(row.label));
+    else if (RA_GENERIC.includes(gk)) { const t = P2.raTol(row.label); if (t) tl = { label: t.label, tol: t.tol }; }
+    const m = +row.m; const q = +row.q;
+    if (!tl) { out.checks.push({ kind: 'info', label: row.label, m: row.m, q: row.q, dev: '', pass: true, ratio: 0, detail: 'NyaPlane Result Analysis value (not toleranced for FNPT II)' }); continue; }
+    const ratio = Math.abs(q - m) / Math.max(bandOf(tl.tol, m), 1e-9);
+    const pass = ratio <= 1;
+    const dp = (row.q.split('.')[1] || '').length;
+    if (!pass) { if (tl.soft) soft = true; else hard = true; }
+    let dev = sgnTxt(q - m, dp);
+    if (!pass && tl.tol.pct && m) dev += ` (${sgnTxt(((q - m) / m) * 100, 0)}%)`;
+    out.checks.push({ kind: 'ra', label: tl.label, tolTxt: tl.tol.txt, m: row.m, q: row.q, dev, pass, ratio, detail: 'value from the NyaPlane Result Analysis (report only, no raw data)' });
+  }
+  const have = new Set(out.checks.filter((c) => c.kind === 'ra').map((c) => c.label));
+  const full = RA_FULL[gk] && RA_FULL[gk].every((l) => have.has(l));
+  if (hard) { out.verdict = 'FAIL'; out.notes.push('Outside CS-FSTD(A) tolerance on the NyaPlane Result Analysis values.'); }
+  else if (!qi?.success) { out.verdict = 'REVIEW'; out.notes.push('NyaPlane does not report the test as successful. Compare the plots and decide.'); }
+  else if (full && !soft) out.verdict = 'PASS';
+  else {
+    out.verdict = 'REVIEW';
+    if (soft) out.notes.push('Damping ratio outside ±0.02; the alternative tolerance (±10% time to half amplitude) cannot be read from the report. Compare the plots and decide.');
+    else out.notes.push(`Checked from the report only${have.size ? ' (Result Analysis values within tolerance)' : ''}. Compare the QTG plot with the MQTG plot and record your decision.`);
+  }
+  return out;
+}
+
 /**
  * Checks one quarterly block.
  * o: { pdfjs, dev, devId, q, scan: {name, root, files[]}, mqtg: mqtgIndex() or null, io: {text(path), bytes(path), sha(paths)}, progress(msg) }
@@ -146,8 +199,12 @@ export async function checkBlock(o) {
   const { pdfjs, dev, q, scan, io } = o;
   const progress = o.progress || (() => {});
   const files = scan.files;
-  const { base, bases } = findBase(files, dev, 'Cur');
-  if (base === null) throw new Error('No "QTG Data\\AQTG Results Cur" folder found. Choose the NyaPlane run folder (the copy from the simulator PC that holds QTG Data and QTG Plots).');
+  const fb = findBase(files, dev, 'Cur');
+  const anyReport = files.some((f) => { const m = fname(f.rel).match(PDF_RE); return m && m[1].toUpperCase() === 'QTG'; });
+  const reportOnly = fb.base === null;
+  if (reportOnly && !anyReport) throw new Error('No NyaPlane QTG reports (QTG_*.pdf) and no "QTG Data\\AQTG Results Cur" data found in this folder. Choose the folder that holds the quarter\'s NyaPlane reports, or the NyaPlane run folder copied from the simulator PC.');
+  const base = reportOnly ? '' : fb.base;
+  const bases = fb.bases;
   const byRel = new Map(files.map((f) => [f.rel, f]));
   const dataDir = `${base}QTG Data/`;
   const cur = (k) => byRel.get(`${dataDir}AQTG Results Cur/AQTG_ManNr_${k}.txt`);
@@ -157,18 +214,21 @@ export async function checkBlock(o) {
   const flags = [];
   if (bases.length > 1) flags.push(['CHECK', `Several AQTG sets in this folder (${bases.join(', ')}). Checked: ${base || '(top folder)'}.`]);
   if (!M) flags.push(['CHECK', 'No approved MQTG is filed in FRS for this simulator yet: the reference data and MQTG plots were taken from the run folder. File the approved MQTG (QTG → Approved MQTG) so every check uses the sealed copy.']);
+  if (reportOnly) flags.push(['CHECK', 'Reports only: this folder holds the NyaPlane reports but not the raw AQTG data (QTG Data\\AQTG Results Cur). FRS checked each report (result statement, S/N, date, flaps, mass and CG against the approved MQTG, Result Analysis values against CS-FSTD(A) tolerances). The reference data NyaPlane used and the time histories cannot be verified from the reports: tests without a full Result Analysis need your plot review and decision.']);
   // aircraft selection
   const selF = files.find((f) => /SelectAircraft\.txt$/i.test(f.rel));
   let mode = null;
   if (selF) { const lines = (await io.text(selF.path)).split(/\r?\n/).map((s) => s.trim()).filter(Boolean); mode = lines[lines.length - 1] || null; }
-  if (dev.reader.aircraftSelection) {
+  if (dev.reader.aircraftSelection && !reportOnly) {
     if (!mode) flags.push(['CHECK', `NyaPlane aircraft selection file (SelectAircraft.txt) is not in this folder. Confirm that selection ${dev.reader.aircraftSelection} was used for the run.`]);
     else if (mode !== dev.reader.aircraftSelection) flags.push(['FLAG', `NyaPlane aircraft selection is ${mode}. ${dev.serial} is qualified with selection ${dev.reader.aircraftSelection}.`]);
   }
   // data format must be this simulator's
-  const anyCur = files.find((f) => f.rel.startsWith(`${dataDir}AQTG Results Cur/`));
-  const ncol = (await io.text(anyCur.path)).split(/\r?\n/)[0].trim().split(/\s+/).length;
-  if (dev.reader.columns && ncol !== dev.reader.columns) flags.push(['FLAG', `The run data has ${ncol} columns; ${dev.serial} data has ${dev.reader.columns}. This is not a run of this simulator.`]);
+  const anyCur = reportOnly ? null : files.find((f) => f.rel.startsWith(`${dataDir}AQTG Results Cur/`));
+  if (anyCur) {
+    const ncol = (await io.text(anyCur.path)).split(/\r?\n/)[0].trim().split(/\s+/).length;
+    if (dev.reader.columns && ncol !== dev.reader.columns) flags.push(['FLAG', `The run data has ${ncol} columns; ${dev.serial} data has ${dev.reader.columns}. This is not a run of this simulator.`]);
+  }
   // reference data in the run folder against the approved fingerprints
   progress('Checking MQTG reference data (SHA-256) …');
   const B = dev.mqtg.refs;
@@ -181,14 +241,14 @@ export async function checkBlock(o) {
   present.forEach((k, i) => (shas[i] === B[k].sha256 ? refOk++ : refBad.push(k)));
   if (refBad.length) flags.push(['FLAG', `MQTG reference data in the NyaPlane folder differs from the approved MQTG (${dev.mqtg.label}) for: ${refBad.join(', ')}. Do not use these results until resolved.`]);
   if (refMiss.length && refMiss.length < keys.length) flags.push(['CHECK', `MQTG reference files not present in the run folder: ${refMiss.join(', ')} (integrity not verifiable for these).`]);
-  if (refMiss.length === keys.length) flags.push(['CHECK', 'The run folder has no MQTG reference data (AQTG Results Ref), so it cannot be shown that NyaPlane compared against the approved MQTG. Copy the whole NyaPlane folder from the simulator PC.']);
+  if (refMiss.length === keys.length && !reportOnly) flags.push(['CHECK', 'The run folder has no MQTG reference data (AQTG Results Ref), so it cannot be shown that NyaPlane compared against the approved MQTG. Copy the whole NyaPlane folder from the simulator PC.']);
   // test-definition files
   const defs = {};
   const defFiles = DEF_FILES.map((n) => [n, byRel.get(dataDir + n)]);
   const defSha = await io.sha(defFiles.filter(([, f]) => f).map(([, f]) => f.path));
   let di = 0;
   for (const [fn, f] of defFiles) {
-    if (!f) { defs[fn] = { status: 'missing' }; flags.push(['CHECK', `${fn} not found in the AQTG folder.`]); continue; }
+    if (!f) { defs[fn] = { status: reportOnly ? 'not in folder (reports only)' : 'missing' }; if (!reportOnly) flags.push(['CHECK', `${fn} not found in the AQTG folder.`]); continue; }
     const h = defSha[di++];
     const ok = h === dev.mqtg.definitionFiles[fn];
     defs[fn] = { status: ok ? 'MQTG set' : 'DIFFERENT', modified: new Date(f.mtime), sha: h };
@@ -230,7 +290,7 @@ export async function checkBlock(o) {
         if (Math.abs(d.cg - b.cg) > LIMITS.cg) { row.status = 'FLAG'; row.notes.push(`CG ${d.cg.toFixed(2)} m vs MQTG ${b.cg.toFixed(2)} m.`); }
         row.cfg = `Flap ${d.flap.toFixed(1)}/${b.flap.toFixed(1)}°; mass ${d.mass.toFixed(0)}/${b.mass.toFixed(0)} kg`;
       }
-    } else { row.status = 'FLAG'; row.notes.push('No AQTG result data for this test.'); }
+    } else if (!reportOnly) { row.status = 'FLAG'; row.notes.push('No AQTG result data for this test.'); }
     if (qf) {
       let qi;
       try { qi = await pdfInfo(pdfjs, await io.bytes(qf.path), true); } catch (e) { qi = { success: false, err: e.message }; row.notes.push(`Report could not be read: ${e.message}`); }
@@ -247,12 +307,29 @@ export async function checkBlock(o) {
         if (qi.gear && mi.gear && qi.gear !== mi.gear) { row.status = 'FLAG'; row.notes.push(`Gear ${qi.gear} vs MQTG ${mi.gear}.`); }
         if (qi.flap != null && mi.flap != null && Math.abs(qi.flap - mi.flap) > LIMITS.flap) { row.status = 'FLAG'; if (!row.notes.some((n) => n.startsWith('Flap'))) row.notes.push(`Report flaps ${qi.flap}° vs MQTG ${mi.flap}°.`); }
       }
+      if (reportOnly) {
+        const b = B[k];
+        if (qi.date) row.reportTime = qi.date;
+        // the filed MQTG report states the same quantities as the run report (initial condition), so it is
+        // the like-for-like reference; the data fingerprint (mean flap over the run) is used only without it
+        const mi = row.m && row.m.mass != null ? row.m : null;
+        const ref0 = mi ? { flap: mi.flap, mass: mi.mass, cg: mi.cg, src: 'MQTG report' } : b ? { flap: P2.groupOf(csRef) === '2c(2)' ? null : b.flap, mass: b.mass, cg: b.cg, src: 'MQTG' } : null;
+        if (ref0) {
+          if (!mi && ref0.flap != null && qi.flap != null && Math.abs(qi.flap - ref0.flap) > LIMITS.flap) { row.status = 'FLAG'; row.notes.push(`Report flaps ${qi.flap}° vs MQTG ${ref0.flap.toFixed(1)}° (wrong aircraft model or loading).`); }
+          if (qi.mass != null && ref0.mass != null && (Math.abs(qi.mass - ref0.mass) / ref0.mass) * 100 > LIMITS.massPct) { row.status = 'FLAG'; row.notes.push(`Report mass ${qi.mass.toFixed(1)} kg vs ${ref0.src} ${ref0.mass.toFixed(1)} kg (wrong loading / test suite).`); }
+          if (qi.cg != null && ref0.cg != null && Math.abs(qi.cg - ref0.cg) > LIMITS.cg) { row.status = 'FLAG'; row.notes.push(`Report CG ${qi.cg.toFixed(2)} m vs ${ref0.src} ${ref0.cg.toFixed(2)} m.`); }
+          if (qi.mass == null) { if (row.status === 'OK') row.status = 'CHECK'; row.notes.push('Aircraft mass not found in the report: configuration not verified.'); }
+          const f1 = (v) => (v == null ? '?' : (+v).toFixed(1));
+          row.cfg = `Flap ${f1(qi.flap)}/${f1(ref0.flap)}°; mass ${qi.mass != null ? qi.mass.toFixed(0) : '?'}/${ref0.mass != null ? ref0.mass.toFixed(0) : '?'} kg`;
+        }
+      }
       if (row.dataTime && qi.date) {
         const gap = (qi.date - row.dataTime) / 3.6e6;
         if (gap < -0.1 || gap > MAX_GAP_H) { if (row.status === 'OK') row.status = 'CHECK'; row.notes.push(`Report printed ${fmt(qi.date)} but data recorded ${fmt(row.dataTime)}: report and data are not from the same run.`); }
       }
     } else { row.status = 'FLAG'; row.notes.push('No NyaPlane QTG report (PDF) for this test in the folder.'); }
     // Phase 2: CS-FSTD(A) tolerance check and independent recompute
+    if (dev.ruleSet && reportOnly && qf && row.q) row.p2 = reportEval(csRef, row.q);
     if (dev.ruleSet && cf && rf) {
       try {
         row.p2 = P2.evaluate(csRef, await mat(rf), await mat(cf), dir, row.q?.ra || null, !!row.q?.success, { ruleSet: dev.ruleSet, engines: dev.engines, level: dev.level });
@@ -261,15 +338,16 @@ export async function checkBlock(o) {
     rows.push(row);
   }
   // session consistency inside the block
-  const times = rows.filter((r) => r.dataTime).map((r) => r.dataTime.getTime()).sort((a, b) => a - b);
+  const tOf = (r) => r.dataTime || r.reportTime;
+  const times = rows.filter(tOf).map((r) => tOf(r).getTime()).sort((a, b) => a - b);
   if (times.length) {
     const med = times[Math.floor(times.length / 2)];
-    for (const r of rows) if (r.dataTime && Math.abs(r.dataTime - med) / 3.6e6 > MAX_GAP_H) { if (r.status === 'OK') r.status = 'CHECK'; r.notes.push('Data recorded on a different day from the rest of this block (not re-run in this session).'); }
+    for (const r of rows) if (tOf(r) && Math.abs(tOf(r) - med) / 3.6e6 > MAX_GAP_H) { if (r.status === 'OK') r.status = 'CHECK'; r.notes.push(`${r.dataTime ? 'Data recorded' : 'Report printed'} on a different day from the rest of this block (not re-run in this session).`); }
   }
   let qtgVersion = null;
   for (const r of rows) if (r.q?.version) { qtgVersion = r.q.version; break; }
   return {
-    device: o.devId, serial: dev.serial, q, base, mode, flags, refOk, refTotal: keys.length, refBad, refMiss, defs, rows, p2: !!dev.ruleSet,
+    device: o.devId, serial: dev.serial, q, base, mode, flags, reportOnly, refOk, refTotal: keys.length, refBad, refMiss, defs, rows, p2: !!dev.ruleSet,
     from: times.length ? new Date(times[0]) : null, to: times.length ? new Date(times[times.length - 1]) : null,
     qtgVersion, source: scan.root, sourceName: scan.name, mqtgLabel: M ? M.label : dev.mqtg.label, mqtgFiled: !!M, engine: ENGINE,
   };

@@ -21,7 +21,9 @@ const PAGES = { dashboard: Dashboard, sim: SimWorkspace, reports: Reports, libra
 export function Brand({ light }) {
   return (
     <div class={`brandmark ${light ? 'light' : ''}`}>
-      <img src={light ? 'img/llfa_bird.png' : 'img/llfa_bird_sm.png'} alt="" />
+      {light
+        ? <img src="img/llfa_bird_gate@1x.png" srcset="img/llfa_bird_gate@1x.png 1x, img/llfa_bird_gate@2x.png 2x, img/llfa_bird_gate@3x.png 3x" width="80" height="121" alt="Layang Layang Flying Academy" />
+        : <img src="img/llfa_bird_rail@1x.png" srcset="img/llfa_bird_rail@1x.png 1x, img/llfa_bird_rail@2x.png 2x, img/llfa_bird_rail@3x.png 3x, img/llfa_bird_rail@4x.png 4x" width="52" height="79" alt="Layang Layang Flying Academy" />}
       <div>
         <span class="wordmark">Layang Layang<br />Flying Academy</span>
       </div>

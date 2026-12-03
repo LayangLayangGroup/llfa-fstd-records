@@ -1,6 +1,6 @@
 [package]
 name = "llfa-frs"
-version = "2.0.2"
+version = "2.1.0"
 description = "LLFA FSTD Records System"
 edition = "2021"
 publish = false

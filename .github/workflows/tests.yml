@@ -27,3 +27,4 @@ jobs:
           node build.mjs
           node tests/forms.test.mjs
           node tests/mqtg-plan.test.mjs
+          node tests/qtg-unit.test.mjs

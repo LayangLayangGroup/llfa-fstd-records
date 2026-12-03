@@ -43,9 +43,8 @@ a { color: var(--info); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 
 /* ---------- shell ---------- */
-.shell { display: grid; grid-template-columns: 236px 1fr; height: 100%; }
+.shell { display: grid; grid-template-columns: 256px 1fr; height: 100%; }
 .rail { background: var(--rail); color: #c9d2e3; display: flex; flex-direction: column; min-height: 0; }
-.rail .brand img { width: 40px; height: 40px; }
 .rail .brand b { display: block; color: #fff; font-weight: 600; font-size: 14px; letter-spacing: 0.01em; }
 .rail .brand span { display: block; font-size: 11.5px; color: #9fabc2; }
 .rail nav { padding: 10px 8px; overflow: auto; flex: 1; }
@@ -83,7 +82,7 @@ h3 { font-size: 14px; font-weight: 600; margin: 16px 0 6px; }
 .sheet.pad { padding: 16px 18px; }
 .split { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
 .split3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
-@media (max-width: 1050px) { .split, .split3 { grid-template-columns: 1fr; } .shell { grid-template-columns: 200px 1fr; } }
+@media (max-width: 1050px) { .split, .split3 { grid-template-columns: 1fr; } .shell { grid-template-columns: 224px 1fr; } .rail .brandmark .wordmark { font-size: 23px; } .rail .brandmark img { width: 44px; height: 67px; } }
 
 /* ---------- controls ---------- */
 .btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 6px 12px; border-radius: 5px; cursor: pointer; font-weight: 500; font-size: 13.5px; white-space: nowrap; }
@@ -220,12 +219,13 @@ table.log td.num { font-variant-numeric: tabular-nums; }
 /* ===== v1.1: brand, simulator workspaces, tick-off, year views ===== */
 :root { --llfa-blue: #1c3f94; --wordmark: 'Monotype Corsiva', 'Corsiva', 'URW Chancery L', 'Apple Chancery', 'Brush Script MT', cursive; }
 .rail .brand { display: block; padding: 0; border-bottom: 1px solid #1f2d50; }
-.brandmark { display: flex; align-items: center; gap: 12px; background: transparent; padding: 16px 18px 14px; }
-.brandmark img { width: 44px; height: auto; flex: none; image-rendering: auto; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35)); }
-.brandmark .wordmark { font-family: var(--wordmark); color: #f3ecdc; font-size: 25px; line-height: 1.02; font-style: italic; font-weight: 600; letter-spacing: 0.005em; -webkit-font-smoothing: antialiased; }
+.brandmark { display: flex; align-items: center; gap: 10px; background: transparent; padding: 18px 16px 14px; }
+.brandmark img { width: 52px; height: 79px; flex: none; display: block; }
+/* Corsiva is already a script face: no synthetic bold or italic, which smears it */
+.brandmark .wordmark { font-family: var(--wordmark); color: #fbf6ea; font-size: 28px; line-height: 1.0; white-space: nowrap; font-style: normal; font-weight: 400; font-synthesis: none; letter-spacing: 0.01em; text-rendering: geometricPrecision; -webkit-font-smoothing: auto; text-shadow: 0 1px 1px rgba(0, 0, 0, 0.45); }
 .brandmark.light { padding: 0; display: inline-flex; gap: 18px; }
-.brandmark.light img { width: 76px; }
-.brandmark.light .wordmark { font-size: 36px; }
+.brandmark.light img { width: 80px; height: 121px; }
+.brandmark.light .wordmark { font-size: 40px; }
 .rail .appname { padding: 10px 16px 12px; color: #fff; font-weight: 600; font-size: 13.5px; }
 .rail .appname span { display: block; font-weight: 400; font-size: 11.5px; color: #9fabc2; }
 .rail button.nav.simnav span { display: block; line-height: 1.25; }

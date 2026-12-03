@@ -152,15 +152,16 @@ function CheckRun({ sim, dev, cur, startMonth, quarter, onClose, onDone }) {
   const [sel, setSel] = useState([]);
   const setF = (k) => (v) => setD({ ...d, [k]: v });
   const choose = async () => {
-    const p = await pick({ directory: true, title: `NyaPlane run folder for ${sim} (the copy from the simulator PC)` });
+    const p = await pick({ directory: true, title: `QTG run folder for ${sim}: the NyaPlane folder copied from the simulator PC, or the quarter folder with the QTG reports` });
     if (!p) return;
     setErr(''); setRun(null); setScan(null); setBusy('Reading the folder…');
     try {
       const s = await call('qtg_scan', { folder: p });
       const cur = s.files.filter((f) => f.rel.includes('QTG Data/AQTG Results Cur/'));
-      if (!cur.length) throw new Error('No "QTG Data\\AQTG Results Cur" folder found here. Choose the NyaPlane run folder (the copy from the simulator PC that holds QTG Data and QTG Plots).');
-      const times = cur.map((f) => f.mtime).sort((a, b) => a - b);
-      s.summary = { data: cur.length, plots: s.files.filter((f) => /\/QTG_[^/]+\.pdf$/i.test(`/${f.rel}`)).length, from: new Date(times[0]), to: new Date(times[times.length - 1]) };
+      const reps = s.files.filter((f) => /(^|\/)QTG_[^/]+_conf_\d+_dir_\d+\.pdf$/i.test(f.rel));
+      if (!cur.length && !reps.length) throw new Error('No NyaPlane QTG reports (QTG_*.pdf) and no "QTG Data\\AQTG Results Cur" data found here. Choose the quarter folder with the QTG reports, or the NyaPlane folder copied from the simulator PC.');
+      const times = (cur.length ? cur : reps).map((f) => f.mtime).sort((a, b) => a - b);
+      s.summary = { data: cur.length, plots: reps.length, reportOnly: !cur.length, from: new Date(times[0]), to: new Date(times[times.length - 1]) };
       setScan(s);
       const last = new Date(times[times.length - 1]);
       const iso = `${last.getFullYear()}-${String(last.getMonth() + 1).padStart(2, '0')}-${String(last.getDate()).padStart(2, '0')}`;
@@ -239,8 +240,8 @@ function CheckRun({ sim, dev, cur, startMonth, quarter, onClose, onDone }) {
       <div class="checkrun">
         <section>
           <h4>1 · Run folder</h4>
-          <button class="btn" disabled={!!busy} onClick={choose}>{scan ? 'Choose a different folder…' : 'Choose NyaPlane run folder…'}</button>
-          {scan && <p class="small">{scan.name}: {scan.summary.data} data files, {scan.summary.plots} QTG reports, recorded {fmt(scan.summary.from)} – {fmt(scan.summary.to)}</p>}
+          <button class="btn" disabled={!!busy} onClick={choose}>{scan ? 'Choose a different folder…' : 'Choose QTG run folder…'}</button>
+          {scan && <p class="small">{scan.name}: {scan.summary.reportOnly ? <>{scan.summary.plots} QTG reports, no raw data (FRS checks the reports; tests without a full Result Analysis need your plot review)</> : <>{scan.summary.data} data files, {scan.summary.plots} QTG reports</>}, files dated {fmt(scan.summary.from)} – {fmt(scan.summary.to)}</p>}
           {!cur && <p class="small warntext">No approved MQTG is filed for {sim} yet: the check will use the MQTG data in the run folder. File it under "Approved MQTG" first if you can.</p>}
         </section>
         {scan && (
@@ -352,7 +353,7 @@ export default function Qtg({ embedded, sim: simProp, onChanged }) {
   return (
     <div class={embedded ? '' : 'page'}>
       <div class={embedded ? 'tabhead' : 'head'}>
-        <div>{embedded ? <h2 style={{ margin: 0 }}>QTG by quarter</h2> : <h1>QTG</h1>}<p class="small muted" style={{ margin: '2px 0 0' }}>Each quarter runs its own block of MQTG tests. Choose the NyaPlane run folder, choose the quarter, and FRS checks it against the approved MQTG, makes the report and files it.</p></div>
+        <div>{embedded ? <h2 style={{ margin: 0 }}>QTG by quarter</h2> : <h1>QTG</h1>}<p class="small muted" style={{ margin: '2px 0 0' }}>Each quarter runs its own block of MQTG tests. Choose the quarter's QTG folder (the NyaPlane reports, with the raw data if you have it), choose the quarter, and FRS checks it against the approved MQTG, makes the report and files it.</p></div>
         <div class="row">
           <div class="stepper"><button class="btn sm" onClick={() => setQy(qy - 1)} aria-label="Previous qualification year">‹</button><b>{qy}/{String((qy + 1) % 100).padStart(2, '0')}</b><button class="btn sm" onClick={() => setQy(qy + 1)} aria-label="Next qualification year">›</button></div>
           <div class="seg"><button class={tab === 'quarters' ? 'on' : ''} onClick={() => setTab('quarters')}>Quarters</button><button class={tab === 'mqtg' ? 'on' : ''} onClick={() => setTab('mqtg')}>Approved MQTG {mq.data ? '' : '·  not filed'}</button></div>

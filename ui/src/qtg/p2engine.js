@@ -74,6 +74,23 @@ function inputEnd(S, name, eps = 0.05) { // last time the control differs from i
   for (let i = 0; i < x.length; i++) if (Math.abs(x[i] - f) > eps) last = i;
   return last < 0 ? S.t[0] : S.t[Math.min(last + 1, S.n - 1)];
 }
+// FRS 2.1: end of the main control pulse, for runs where the control keeps making small trim movements
+// after the scripted input (TRC4000: elevator held by the pitch loop), so inputEnd() lands near the end
+// of the record. The pulse ends when the control is back within 30% of its largest deviation from the
+// pre-input value and stays there for 2 s. Used only when the inputEnd() timing finds no oscillation.
+function pulseEnd(S, name) {
+  const x = S[name]; const x0 = x[0]; let dmax = 0;
+  for (let i = 0; i < x.length; i++) dmax = Math.max(dmax, Math.abs(x[i] - x0));
+  if (dmax <= 0.05) return null;
+  let i = 0; while (i < x.length && Math.abs(x[i] - x0) <= 0.5 * dmax) i++;
+  for (; i < x.length; i++) {
+    if (Math.abs(x[i] - x0) > 0.3 * dmax) continue;
+    let j = i; while (j < x.length && Math.abs(x[j] - x0) <= 0.3 * dmax && S.t[j] - S.t[i] < 2) j++;
+    if (j >= x.length || S.t[j] - S.t[i] >= 2) return S.t[i];
+    i = j;
+  }
+  return null;
+}
 
 /* ---------- tolerance helpers ---------- */
 // band = max(abs, pct% of |ref|)  (CS-FSTD: where two tolerances are given, the less restrictive applies)
@@ -194,9 +211,14 @@ const SPEC5 = {
     const either = { kind: 'th', label: 'Pitch angle OR pitch rate', tolTxt: '±1.5° or ±2°/s', pass: a.pass || b.pass, ratio: Math.min(a.ratio, b.ratio), detail: 'pitch: ' + a.detail + ' | pitch rate: ' + b.detail };
     return [either, chkTH('Normal acceleration', R, C, 'nz', { abs: 0.1, txt: '±0.1 g' })]; } },
   8: { title: 'Period', tolTxt: '±10% period (representative damping)', run(R, C) {
-    const t0 = inputEnd(R, 'elev'); const a = oscillation(R.t, R.ias, t0, 3), b = oscillation(C.t, C.ias, t0, 3); // scripted input: MQTG timing used for both
+    let t0 = inputEnd(R, 'elev'); let a = oscillation(R.t, R.ias, t0, 3), b = oscillation(C.t, C.ias, t0, 3); // scripted input: MQTG timing used for both
+    let how = 'from airspeed, first 3 cycles after the input';
+    if (!a || !b) { // FRS 2.1: elevator not released after the input (see pulseEnd)
+      const t1 = pulseEnd(R, 'elev');
+      if (t1 != null && t1 < t0) { const a1 = oscillation(R.t, R.ias, t1, 3), b1 = oscillation(C.t, C.ias, t1, 3); if (a1 && b1) { a = a1; b = b1; t0 = t1; how += `; elevator keeps trimming after the input, input end taken at ${fx(t1, 1)} s (end of the main pulse)`; } }
+    }
     if (!a || !b) return [{ kind: 'val', label: 'Phugoid period (s)', tolTxt: '±10%', pass: false, ratio: 9, detail: 'oscillation not identified in the data' }];
-    const r = [chkVal('Phugoid period (s)', a.P, b.P, { pct: 10, txt: '±10% period' }, 1, 'from airspeed, first 3 cycles after the input')];
+    const r = [chkVal('Phugoid period (s)', a.P, b.P, { pct: 10, txt: '±10% period' }, 1, how)];
     r.push({ kind: 'info', label: 'Damping ratio (info)', m: fx(a.zeta, 3), q: fx(b.zeta, 3), dev: sgn(b.zeta - a.zeta, 3), pass: true, ratio: 0, detail: 'representative damping (not toleranced for FNPT)' });
     return r; } },
   9: { title: 'Bank angle in 20 s', tolTxt: '±2° or ±10% bank angle in 20 s', run(R, C) {
@@ -308,5 +330,5 @@ function evaluate(ref, dataR, dataC, dir, ra, nyaOk, opt = {}) {
   return out;
 }
 
-G.P2 = { COL5, parseMatrix, segments, integrity, parseRA, evaluate, SPEC5, oscillation, timeHistory, groupOf, RULESETS, GROUP_SPEC, GAP_S };
+G.P2 = { COL5, parseMatrix, segments, integrity, parseRA, evaluate, SPEC5, oscillation, timeHistory, groupOf, RULESETS, GROUP_SPEC, GAP_S, inputEnd, pulseEnd, raTol };
 })(typeof window !== 'undefined' ? window : globalThis);
