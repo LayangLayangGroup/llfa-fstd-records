@@ -299,7 +299,7 @@ function TidyNames({ docs, onClose, onDone }) {
     } catch (e) { setErr(`${n ? `${n} done, then: ` : ''}${e.message}`); onDone(); }
     setBusy('');
   };
-  const show = (k, r) => r.ch[k] !== undefined ? <><span class="tiny muted" style={{ textDecoration: 'line-through' }}>{r.d[k] || '(blank)'}</span><br />{r.ch[k]}</> : <span class="small">{r.d[k] || ''}</span>;
+  const show = (k, r) => r.ch[k] !== undefined ? <><span class="tiny muted" style={{ textDecoration: 'line-through', overflowWrap: 'anywhere' }}>{r.d[k] || '(blank)'}</span><br />{r.ch[k]}</> : <span class="small">{r.d[k] || ''}</span>;
   return (
     <Modal wide title="Tidy up names" sub="FRS proposes proper titles and group names (no underscores, standard document numbers and issue / revision read from the file name). Untick anything you want to keep as it is. Every change is in the audit trail." onClose={onClose}
       footer={[<button class="btn" onClick={onClose}>Cancel</button>, <button class="btn primary" disabled={!!busy || !rows.some((r) => use[r.d.id])} onClick={apply}>{busy || `Apply ${rows.filter((r) => use[r.d.id]).length} change(s)`}</button>]}>
@@ -382,16 +382,15 @@ export default function Library() {
           <section style={{ marginBottom: 18 }}>
             <h3 style={{ margin: '6px 0 8px' }}>{g} <span class="small muted">{list.length}</span> {rawGroup(g) && <button class="btn ghost sm" onClick={() => setRen(rawGroup(g))}>Rename group</button>}</h3>
             <div class="tablewrap">
-              <table class="log" style={{ tableLayout: 'fixed' }}>
-                <colgroup><col /><col style={{ width: 150 }} /><col style={{ width: 90 }} /><col style={{ width: 100 }} /><col style={{ width: 100 }} /><col style={{ width: 150 }} /><col style={{ width: 120 }} /><col style={{ width: 290 }} /></colgroup>
-                <thead><tr><th>Document</th><th>Number</th><th>Issue / Rev</th><th>Effective</th><th>Review due</th><th>Applies to</th><th>Status</th><th /></tr></thead>
+              <table class="log libtable">
+                <thead><tr><th class="doccol">Document</th><th class="numcol">Number</th><th>Issue / Rev</th><th>Effective</th><th>Review due</th><th>Applies to</th><th>Status</th><th /></tr></thead>
                 <tbody>
                   {list.map((d) => (
                     <tr>
                       <td><button class="btn ghost sm doclink" onClick={() => openRecord(d.record_id, toast)}>{d.title}</button>{d.notes && <div class="small muted">{d.notes}</div>}{d.status === 'removed' && d.removed_reason && <div class="small muted">Removed: {d.removed_reason}</div>}</td>
                       <td class="small wrapcell">{d.doc_no}</td><td class="small nowrap">{d.issue || '-'} / {d.revision || '-'}</td><td class="small nowrap">{dmy(d.effective)}</td>
                       <td class="small nowrap">{d.review_due ? (d.review_due < todayIso() ? <Pill kind="warn">{dmy(d.review_due)}</Pill> : dmy(d.review_due)) : ''}</td>
-                      <td class="small">{d.applies_to === 'ALL' ? 'All' : d.applies_to}</td>
+                      <td class="small nowrap" title={d.applies_to}>{d.applies_to === 'ALL' ? 'All' : d.applies_to.split('-')[0]}</td>
                       <td><Pill kind={STATUS[d.status]?.[0]}>{STATUS[d.status]?.[1]}</Pill></td>
                       <td class="right nowrap">{!['superseded', 'removed'].includes(d.status) && <><button class="btn sm" onClick={() => setAdd({ base: d })}>New revision</button> <button class="btn ghost sm" onClick={() => setFix(d)}>Correct / remove</button> <button class="btn ghost sm" onClick={() => setSt(d)}>Status</button></>}</td>
                     </tr>

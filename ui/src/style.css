@@ -358,8 +358,11 @@ table.qtests td.mono { width: 64px; color: var(--muted); }
 .ind.down { color: #94660a; background: var(--caution-soft); }
 .ind.flat { color: var(--muted); background: #eef0f3; }
 /* Library: long titles and numbers wrap inside their own column */
-.btn.doclink { white-space: normal; text-align: left; line-height: 1.35; display: inline; padding: 0; height: auto; overflow-wrap: anywhere; }
-td.wrapcell { overflow-wrap: anywhere; white-space: normal; }
+.btn.doclink { white-space: normal; text-align: left; line-height: 1.35; display: inline; padding: 0; height: auto; overflow-wrap: break-word; }
+td.wrapcell { overflow-wrap: break-word; white-space: normal; }
+.libtable th.doccol { min-width: 300px; width: 38%; }
+.libtable th.numcol { min-width: 110px; }
+.libtable td:last-child { white-space: nowrap; }
 .seg.wrap { flex-wrap: wrap; }
 .seg.wrap button { border-bottom: 1px solid var(--line); margin-bottom: -1px; }
 /* Simulator hours page */
