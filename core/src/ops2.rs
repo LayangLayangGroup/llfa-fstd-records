@@ -24,8 +24,157 @@ impl App {
             "report_data" => self.report_data(a),
             "report_save" => self.report_save(a),
             "reports_list" => Ok(json!(query(self.db()?, "SELECT * FROM records WHERE rtype='REPORT' AND status<>'void' ORDER BY id DESC LIMIT 100", &[])?)),
+            "dir_scan" => self.dir_scan(a),
+            "temp_write" => self.temp_write(a),
+            "hours_import" => self.hours_import(a),
+            "hours_summary" => self.hours_summary(a),
             _ => Err(format!("Unknown command: {cmd}")),
         }
+    }
+
+    /// Lists the files under a folder (sub-folders included), for folder imports.
+    fn dir_scan(&self, a: &Value) -> R<Value> {
+        let root = PathBuf::from(s(a, "path")?);
+        if !root.is_dir() {
+            return Err(format!("Folder not found: {}", root.display()));
+        }
+        let exts: Vec<String> = a.get("exts").and_then(|v| v.as_array()).map(|x| x.iter().filter_map(|e| e.as_str().map(|s| s.to_lowercase())).collect()).unwrap_or_default();
+        let mut out = vec![];
+        let mut stack = vec![(root.clone(), 0usize)];
+        while let Some((d, depth)) = stack.pop() {
+            let mut ents: Vec<_> = std::fs::read_dir(&d).map_err(|x| format!("Cannot read {}: {x}", d.display()))?.filter_map(|x| x.ok()).collect();
+            ents.sort_by_key(|x| x.file_name());
+            for ent in ents {
+                let p = ent.path();
+                let name = ent.file_name().to_string_lossy().to_string();
+                if name.starts_with('.') || name.starts_with("~$") || name.eq_ignore_ascii_case("desktop.ini") || name.eq_ignore_ascii_case("thumbs.db") {
+                    continue;
+                }
+                if p.is_dir() {
+                    if depth < 8 {
+                        stack.push((p, depth + 1));
+                    }
+                    continue;
+                }
+                let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+                if !exts.is_empty() && !exts.contains(&ext) {
+                    continue;
+                }
+                let rel = p.strip_prefix(&root).map(|x| x.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| name.clone());
+                let md = ent.metadata().ok();
+                out.push(json!({"path": p.to_string_lossy(), "rel": rel, "name": name, "size": md.as_ref().map(|m| m.len()),
+                    "mtime": md.and_then(|m| m.modified().ok()).map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%Y-%m-%d").to_string())}));
+                if out.len() >= 5000 {
+                    return Err("More than 5000 files in this folder. Choose a smaller folder.".into());
+                }
+            }
+        }
+        out.sort_by(|x, y| vstr(x, "rel").to_lowercase().cmp(&vstr(y, "rel").to_lowercase()));
+        Ok(json!({"root": root.to_string_lossy(), "folder": root.file_name().map(|x| x.to_string_lossy().to_string()), "files": out}))
+    }
+
+    /// Writes bytes made in the app (pages split from a scan) to a temporary file, for filing.
+    fn temp_write(&self, a: &Value) -> R<Value> {
+        let bytes = base64::engine::general_purpose::STANDARD.decode(s(a, "b64")?.as_bytes()).map_err(|_| "File data is not valid".to_string())?;
+        let name: String = s(a, "name")?.chars().map(|c| if r#"<>:"/\|?*"#.contains(c) || c.is_control() { '_' } else { c }).collect();
+        let dir = std::env::temp_dir().join("frs-split").join(format!("{}", dates::now_ts().replace([':', ' ', '+'], "")));
+        std::fs::create_dir_all(&dir).map_err(e)?;
+        let p = dir.join(name.trim());
+        std::fs::write(&p, &bytes).map_err(e)?;
+        Ok(json!({"path": p.to_string_lossy()}))
+    }
+
+    /// Records the hours flown on a simulator in one month (from a Flight Logger report).
+    fn hours_import(&mut self, a: &Value) -> R<Value> {
+        let sim = s(a, "sim")?;
+        self.sim_exists(&sim)?;
+        let month = s(a, "month")?;
+        let (y, m) = parse_month(&month)?;
+        let hours = crate::fo(a, "hours").ok_or("Hours are required")?;
+        if !(0.0..=744.0).contains(&hours) {
+            return Err("Hours must be between 0 and 744 in a month".into());
+        }
+        let sessions = crate::io(a, "sessions");
+        let source = so(a, "source").unwrap_or_else(|| "Flight Logger report".into());
+        let old = query_one(self.db()?, "SELECT * FROM sim_hours WHERE sim_id=?1 AND month=?2", &[&sim, &month])?;
+        if old.is_some() && !bo(a, "replace") {
+            return Err(format!("{} already has hours recorded for {}", sim, month_name(&month)));
+        }
+        self.tx(|app| {
+            let mut rid = old.as_ref().and_then(|o| o["record_id"].as_i64());
+            if let Some(p) = so(a, "path") {
+                let src = PathBuf::from(&p);
+                let last = last_of(y, m);
+                let date = std::cmp::min(last, dates::today());
+                let nr = NewRec {
+                    sim: Some(sim.clone()),
+                    rtype: "FLOG".into(),
+                    form_ref: "FLIGHTLOGGER".into(),
+                    title: so(a, "report_title").unwrap_or_else(|| format!("Flight Logger report {}", month_name(&month))),
+                    date: so(a, "report_date").filter(|d| d.as_str() <= ymd(dates::today()).as_str()).unwrap_or_else(|| ymd(date)),
+                    period: so(a, "report_period").unwrap_or_else(|| month.clone()),
+                    kind: "upload",
+                    status: "official",
+                    signed_of: None,
+                    supersedes: None,
+                    linked_entity: Some("hours".into()),
+                    linked_id: Some(month.clone()),
+                    notes: so(a, "notes"),
+                    orig_name: src.file_name().map(|x| x.to_string_lossy().to_string()),
+                    subfolder: None,
+                    root_folder: None,
+                };
+                let (sha, _) = crate::vault::sha256_file(&src)?;
+                let dup = query_one(app.db()?, "SELECT id FROM records WHERE sha256=?1 AND sim_id=?2 AND status<>'void'", &[&sha, &sim])?;
+                rid = match dup {
+                    Some(d) => d["id"].as_i64(),
+                    None => Some(app.file_from_path(&nr, &src)?),
+                };
+            }
+            app.db()?
+                .execute(
+                    "INSERT OR REPLACE INTO sim_hours(sim_id,month,hours,sessions,source,record_id,sessions_json,updated_by,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                    params![sim, month, hours, sessions, source, rid, a.get("sessions_list").map(|v| v.to_string()), app.uname(), dates::now_ts()],
+                )
+                .map_err(e)?;
+            app.log(
+                if old.is_some() { "hours_corrected" } else { "hours_recorded" },
+                "hours",
+                &format!("{sim}/{month}"),
+                json!({"sim": sim, "month": month, "hours": hours, "sessions": sessions, "source": source, "record": rid, "was": old.as_ref().map(|o| o["hours"].clone())}),
+            )?;
+            Ok(json!({"ok": true, "record_id": rid}))
+        })
+    }
+
+    /// Hours flown per simulator: total since first use, this month, and month by month.
+    fn hours_summary(&self, a: &Value) -> R<Value> {
+        let month = so(a, "month").unwrap_or_else(|| month_key(dates::today()));
+        let sims = query(self.db()?, "SELECT id, short, label FROM sims WHERE active=1 ORDER BY sort", &[])?;
+        let mut out = vec![];
+        for sm in sims {
+            let id = vstr(&sm, "id");
+            // The hours log, completed by any F07 month not in it
+            let rows = query(
+                self.db()?,
+                "SELECT month, hours, sessions, source, record_id FROM sim_hours WHERE sim_id=?1
+                 UNION ALL
+                 SELECT month, actual_h AS hours, sessions, 'F07' AS source, source_record AS record_id FROM reliability r
+                   WHERE r.sim_id=?1 AND r.actual_h IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sim_hours h WHERE h.sim_id=r.sim_id AND h.month=r.month)
+                 ORDER BY month",
+                &[&id],
+            )?;
+            let total: f64 = rows.iter().filter_map(|r| r["hours"].as_f64()).sum();
+            let sessions: i64 = rows.iter().filter_map(|r| r["sessions"].as_i64()).sum();
+            let this: f64 = rows.iter().filter(|r| vstr(r, "month") == month).filter_map(|r| r["hours"].as_f64()).sum();
+            let year = &month[0..4];
+            let ytd: f64 = rows.iter().filter(|r| vstr(r, "month").starts_with(year) && vstr(r, "month") <= month).filter_map(|r| r["hours"].as_f64()).sum();
+            let flown: Vec<&Value> = rows.iter().filter(|r| r["hours"].as_f64().unwrap_or(0.0) > 0.0).collect();
+            let avg = if flown.is_empty() { 0.0 } else { flown.iter().filter_map(|r| r["hours"].as_f64()).sum::<f64>() / flown.len() as f64 };
+            out.push(json!({"sim": id, "short": sm["short"], "label": sm["label"], "total_h": total + 0.0, "sessions": sessions, "month": month, "month_h": this + 0.0, "ytd_h": ytd + 0.0,
+                "avg_h": avg, "first_month": rows.first().map(|r| r["month"].clone()), "months": rows}));
+        }
+        Ok(json!(out))
     }
 
     /// Every checklist item of one calendar year (up to next month), with the record and F09 status.

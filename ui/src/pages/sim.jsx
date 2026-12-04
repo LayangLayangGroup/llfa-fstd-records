@@ -11,6 +11,7 @@ import Qtg from './qtg.jsx';
 import Airac from './airac.jsx';
 import { F09Tab } from './month.jsx';
 import { SimDocs } from './library.jsx';
+import { pickScans, mergeToPdf, thumbnails, extractPages, tempFile, oneFile, rangesText } from '../scan.js';
 
 export const TABS = [
   ['overview', 'Overview', [], null],
@@ -95,9 +96,13 @@ function TickRow({ t, today, onDone }) {
     setBusy(false);
   };
   const upload = async () => {
-    const p = await pick({ title: `Scan of ${t.title}`, filters: [{ name: 'PDF or image', extensions: ['pdf', 'jpg', 'jpeg', 'png', 'tif', 'tiff'] }] });
-    if (!p) return;
-    run(() => call('task_attach_scan', { id: t.id, path: Array.isArray(p) ? p[0] : p, date: t.status === 'open' ? date : undefined, f09: t.status === 'open' ? f09() : undefined }), `Scan filed for ${t.title}`);
+    // One or several files (PDF pages or photos): several are joined into one PDF in the order chosen
+    const ps = await pickScans(`Scan(s) of ${t.title} - choose one or more files`);
+    if (!ps.length) return;
+    run(async () => {
+      const path = await oneFile(ps, `${t.title} (scan).pdf`);
+      await call('task_attach_scan', { id: t.id, path, date: t.status === 'open' ? date : undefined, f09: t.status === 'open' ? f09() : undefined });
+    }, ps.length > 1 ? `${ps.length} files joined and filed for ${t.title}` : `Scan filed for ${t.title}`);
   };
   const st = t.status === 'open' ? (t.due_date < today ? 'over' : t.window_start <= today ? 'open' : 'future') : t.status === 'na' ? 'na' : 'done';
   return (
@@ -125,9 +130,9 @@ function TickRow({ t, today, onDone }) {
         )}
         {t.status === 'done' && !t.record_id && <button class="btn" disabled={busy} onClick={upload}>Upload scan</button>}
         {t.status === 'done' && !!t.record_id && <button class="btn ghost sm" onClick={() => setRepl(true)}>Replace scan</button>}
-        {t.status !== 'open' && <button class="btn ghost sm" onClick={() => setUndo(true)}>Undo</button>}
+        {t.status !== 'open' && <button class="btn sm" title="Reopen this item" onClick={() => setUndo(true)}>Undo</button>}
       </div>
-      {undo && <ReasonModal title={`Reopen "${t.title}"`} sub="Any scan stays on file. The F09 line, if any, stays until you remove it in the F09 tab." action="Reopen" onClose={() => setUndo(false)} onSubmit={async (r) => { await call('task_reopen', { id: t.id, reason: r }); onDone(); }} />}
+      {undo && <ReasonModal title={`Undo "${t.title}"`} sub="The item goes back to open. The F09 line it added is removed (kept in the audit trail). A scan already filed stays sealed on file." initial={t.status === 'na' ? 'Marked N/A by mistake' : 'Ticked done by mistake'} action="Undo" onClose={() => setUndo(false)} onSubmit={async (r) => { const x = await call('task_reopen', { id: t.id, reason: r }); toast(`${t.title}: reopened${x.f09_voided ? ' and its F09 line removed' : ''}`); onDone(); }} />}
       {repl && <ReasonModal title={`Replace the scan for "${t.title}"`} sub="The wrong scan stays sealed in the records folder, marked void with your reason. The item stays done." label="Why is the filed scan wrong?" action="Choose the correct scan…" onClose={() => setRepl(false)} onSubmit={async (r) => {
         if (r.length < 5) throw new Error('Say why the scan is wrong (at least a few words)');
         const p = await pick({ title: `Correct scan of ${t.title}`, filters: [{ name: 'PDF or image', extensions: ['pdf', 'jpg', 'jpeg', 'png', 'tif', 'tiff'] }] });
@@ -140,22 +145,154 @@ function TickRow({ t, today, onDone }) {
   );
 }
 
+const COLORS = ['#1f6feb', '#b5651d', '#2e8b57', '#8b3fa8', '#c0392b', '#00838f', '#6d4c41'];
+
+/** One scanned PDF (or several files) for the whole month: pages are shared out across the items. */
+function BulkScan({ items, title, onClose, onDone }) {
+  const { toast, user, today } = useApp();
+  const [scan, setScan] = useState(null);
+  const [thumbs, setThumbs] = useState([]);
+  const [assign, setAssign] = useState([]);
+  const [dates, setDates] = useState(() => Object.fromEntries(items.map((t) => [t.id, t.status === 'done' ? t.done_on : t.due_date < today ? t.due_date : today])));
+  const [lines, setLines] = useState(() => Object.fromEntries(items.map((t) => [t.id, !!t.f09_text])));
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const choose = async () => {
+    const ps = await pickScans(`Scans for ${title} - one PDF with all pages, or several files`);
+    if (!ps.length) return;
+    setErr(''); setBusy('Reading the scan…');
+    try {
+      const m = await mergeToPdf(ps);
+      setScan(m);
+      const th = await thumbnails(m.bytes, 230, (n, N) => setBusy(`Reading page ${n} of ${N}…`));
+      setThumbs(th);
+      // Share the pages out in order: the same number of pages per item, extra pages to the last one
+      const k = items.length, n = m.pages, per = Math.max(1, Math.floor(n / k));
+      setAssign(Array.from({ length: n }, (_, i) => (i < per * k ? items[Math.floor(i / per)].id : items[k - 1].id)));
+    } catch (e) { setErr(e.message); }
+    setBusy('');
+  };
+  const pagesOf = (id) => assign.map((a, i) => (a === id ? i : -1)).filter((i) => i >= 0);
+  const file = async () => {
+    setErr('');
+    const todo = items.filter((t) => pagesOf(t.id).length);
+    if (!todo.length) return setErr('No pages are given to any item');
+    for (const t of todo) if (t.status === 'open' && dates[t.id] > today) return setErr(`${t.title}: the date done cannot be in the future`);
+    let n = 0;
+    try {
+      for (const t of todo) {
+        setBusy(`Filing ${t.title}…`);
+        const bytes = await extractPages(scan.bytes, pagesOf(t.id));
+        const path = await tempFile(bytes, `${t.title} (scan).pdf`);
+        const open = t.status === 'open';
+        await call('task_attach_scan', { id: t.id, path, date: open ? dates[t.id] : undefined, f09: open && lines[t.id] && t.f09_text ? { work: t.f09_text, done_by: user.short_name, comments: 'Satisfied', date: dates[t.id] } : undefined });
+        n++;
+      }
+      toast(`${n} scan${n === 1 ? '' : 's'} filed from one upload`);
+      onDone(); onClose();
+    } catch (e) { setErr(`${n ? `${n} filed, then: ` : ''}${e.message}`); onDone(); }
+    setBusy('');
+  };
+  const color = (id) => COLORS[items.findIndex((t) => t.id === id) % COLORS.length];
+  return (
+    <Modal wide title={`Upload the month's scans - ${title}`} sub="Scan all the month's sheets into one PDF (or choose several files). FRS shows every page; check which item each page belongs to, then file them all at once." onClose={onClose}
+      footer={[<button class="btn" onClick={onClose}>Cancel</button>, <button class="btn primary" disabled={!!busy || !scan} onClick={file}>{busy || `File ${items.filter((t) => pagesOf(t.id).length).length} item(s)`}</button>]}>
+      <Err msg={err} />
+      <div class="row" style={{ marginBottom: 10 }}>
+        <button class="btn" disabled={!!busy} onClick={choose}>{scan ? 'Choose other scan…' : 'Choose scan(s)…'}</button>
+        <span class="small muted">{busy || (scan ? `${scan.pages} page(s) from ${scan.sources.map((x) => x.name.split(/[\\/]/).pop()).join(', ')}` : 'No scan chosen')}</span>
+      </div>
+      <table class="log"><thead><tr><th>Item</th><th>Pages</th><th>Date done</th><th>F09 line</th></tr></thead><tbody>
+        {items.map((t) => (
+          <tr>
+            <td><span class="swatch" style={{ background: color(t.id) }} /> <b>{t.title}</b>{t.status === 'done' && <div class="small muted">Ticked {dmy(t.done_on)} · scan missing</div>}</td>
+            <td class="small">{scan ? rangesText(pagesOf(t.id)) || <span class="muted">none</span> : ''}</td>
+            <td>{t.status === 'open' ? <input class="i" type="date" value={dates[t.id]} max={today} onChange={(e) => setDates({ ...dates, [t.id]: e.currentTarget.value })} style={{ width: 150 }} /> : <span class="small">{dmy(t.done_on)}</span>}</td>
+            <td>{t.status === 'open' && t.f09_text ? <input type="checkbox" checked={lines[t.id]} onChange={(e) => setLines({ ...lines, [t.id]: e.currentTarget.checked })} aria-label="Add F09 line" /> : ''}</td>
+          </tr>
+        ))}
+      </tbody></table>
+      {thumbs.length > 0 && (
+        <div class="thumbs">
+          {thumbs.map((src, i) => (
+            <figure class="thumb" style={{ borderColor: assign[i] ? color(assign[i]) : 'var(--line)' }}>
+              <img src={src} alt={`Page ${i + 1}`} />
+              <figcaption>
+                <span>p. {i + 1}</span>
+                <select class="i sm" value={assign[i] || ''} onChange={(e) => { const a = [...assign]; a[i] = e.currentTarget.value ? Number(e.currentTarget.value) : ''; setAssign(a); }}>
+                  {items.map((t) => <option value={t.id}>{t.title.replace(/^.*\((week of [^)]+)\).*$/, '$1')}</option>)}
+                  <option value="">Not filed</option>
+                </select>
+              </figcaption>
+            </figure>
+          ))}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+/** Safety reports kept with the safety briefings: any number of PDFs per month. */
+function SafetyReports({ sim, month }) {
+  const { toast, today } = useApp();
+  const { data, reload } = useData('records_list', { sim, rtype: 'SAFETY', period: month });
+  const [f, setF] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const rows = (data || []).filter((r) => r.status !== 'void');
+  const save = async () => {
+    setBusy(true);
+    try {
+      const path = await oneFile(f.paths, `${f.title || 'Safety report'}.pdf`);
+      await call('record_import', { sim, rtype: 'SAFETY', path, date: f.date, period: month, title: f.title || 'Safety report', notes: f.notes || undefined });
+      toast(`Safety report filed for ${monthName(month)}`);
+      setF(null); reload();
+    } catch (e) { toast(e.message, true); }
+    setBusy(false);
+  };
+  return (
+    <div style={{ marginTop: 22 }}>
+      <div class="tabhead"><h3 style={{ margin: 0 }}>Safety reports - {monthName(month)}</h3>
+        <button class="btn" onClick={async () => { const ps = await pickScans('Safety report (PDF or photos)'); if (ps.length) setF({ paths: ps, title: 'Safety report', date: month < today.slice(0, 7) ? new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0)).toISOString().slice(0, 10) : today, notes: '' }); }}>Upload safety report…</button>
+      </div>
+      <div class="tablewrap"><table class="log"><thead><tr><th>Report</th><th>Date</th><th>File</th><th>Notes</th></tr></thead><tbody>
+        {rows.length === 0 && <tr><td colSpan={4} class="empty">No safety report filed for {monthName(month)}. Reports are kept with the simulator records and in the audit pack.</td></tr>}
+        {rows.map((r) => <tr><td>{r.title}</td><td class="small nowrap">{dmy(r.activity_date)}</td><td><button class="btn ghost sm" onClick={() => openRecord(r.id, toast)}>{rid(r.id)}</button></td><td class="small">{r.notes}</td></tr>)}
+      </tbody></table></div>
+      {f && (
+        <Modal title="File a safety report" sub={`${sim} · ${f.paths.length} file(s) ${f.paths.length > 1 ? 'joined into one PDF' : ''}`} onClose={() => setF(null)}
+          footer={[<button class="btn" onClick={() => setF(null)}>Cancel</button>, <button class="btn primary" disabled={busy || !f.title.trim()} onClick={save}>{busy ? 'Filing…' : 'File report'}</button>]}>
+          <div class="form">
+            <Field label="Title" full><input class="i" value={f.title} onInput={(e) => setF({ ...f, title: e.currentTarget.value })} placeholder="e.g. Safety Report - simulator fire drill" /></Field>
+            <Field label="Report date"><input class="i" type="date" value={f.date} max={today} onChange={(e) => setF({ ...f, date: e.currentTarget.value })} /></Field>
+            <Field label="Notes" full><input class="i" value={f.notes} onInput={(e) => setF({ ...f, notes: e.currentTarget.value })} /></Field>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
 function ChecklistTab({ sim, codes, form, title, year, month, setMonth, yd, reload, session }) {
   const { today } = useApp();
+  const [bulk, setBulk] = useState(false);
   const tasks = yd.tasks.filter((t) => codes.includes(t.code));
   const mt = tasks.filter((t) => t.month === month);
   const noSess = yd.no_sessions.map((f) => f.month);
+  const scanItems = mt.filter((t) => t.status !== 'na' && !t.record_id && t.window_start <= today);
   return (
     <div>
       <div class="tabhead">
         <div><h2 style={{ margin: 0 }}>{title}</h2><p class="small muted" style={{ margin: '2px 0 0' }}>{form} · filled in by hand. Tick it when done; upload the signed scan now or later. It turns green when done.</p></div>
+        {scanItems.length > 1 && <button class="btn primary" onClick={() => setBulk(true)}>Upload the month's scans (one PDF)…</button>}
       </div>
+      {bulk && <BulkScan items={scanItems} title={`${title}, ${monthName(month)}`} onClose={() => setBulk(false)} onDone={reload} />}
       <YearStrip tasks={tasks} year={year} month={month} onMonth={setMonth} today={today} start={yd.programme_start} noSess={session ? noSess : []} />
       {session && <NoSessions sim={sim} month={month} flag={noSess.includes(month)} onChange={reload} />}
       <h3>{monthName(month)}</h3>
       {month < (yd.programme_start || '') && <p class="muted">Before the checklist start ({monthName(yd.programme_start)}). Change it in Settings to track earlier months.</p>}
       {month >= (yd.programme_start || '') && mt.length === 0 && <p class="muted">Nothing due for this form in {monthName(month)}.</p>}
       <div class="ticks">{mt.map((t) => <TickRow key={`${t.id}-${t.status}-${t.record_id}`} t={t} today={today} onDone={reload} />)}</div>
+      {codes.includes('F06') && <SafetyReports sim={sim} month={month} />}
     </div>
   );
 }

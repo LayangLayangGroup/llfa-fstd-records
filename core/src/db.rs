@@ -3,7 +3,7 @@
 
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 pub fn migrate(db: &Connection) -> Result<(), String> {
     db.execute_batch(
@@ -176,6 +176,20 @@ CREATE TRIGGER IF NOT EXISTS users_no_delete BEFORE DELETE ON users
         "CREATE TABLE IF NOT EXISTS month_flags(
            sim_id TEXT NOT NULL, month TEXT NOT NULL, no_sessions INTEGER NOT NULL DEFAULT 0,
            note TEXT, set_by TEXT, set_at TEXT, PRIMARY KEY(sim_id, month));",
+    )
+    .map_err(|e| e.to_string())?;
+    // v3 (FRS 2.2): library groups taken from the folder structure, and the simulator hours log.
+    let has_grp: i64 = db
+        .query_row("SELECT COUNT(*) FROM pragma_table_info('documents') WHERE name='grp'", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if has_grp == 0 {
+        db.execute_batch("ALTER TABLE documents ADD COLUMN grp TEXT;").map_err(|e| e.to_string())?;
+    }
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS sim_hours(
+           sim_id TEXT NOT NULL, month TEXT NOT NULL, hours REAL NOT NULL, sessions INTEGER,
+           source TEXT, record_id INTEGER, sessions_json TEXT, updated_by TEXT, updated_at TEXT,
+           PRIMARY KEY(sim_id, month));",
     )
     .map_err(|e| e.to_string())?;
     db.execute(

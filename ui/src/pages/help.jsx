@@ -13,7 +13,9 @@ export default function Help() {
       <h2>Every week</h2>
       <ol>
         <li>Do the weekly check and fill in the paper F01 as usual.</li>
-        <li>Open the simulator → <b>Weekly check</b> → <b>Tick done</b>. Upload the signed scan now or later with <b>Upload scan</b>. The month turns green when every week is done.</li>
+        <li>Open the simulator → <b>Weekly check</b> → <b>Tick done</b>. Upload the signed scan now or later with <b>Upload scan</b> (you can choose several files; they are joined into one PDF). The month turns green when every week is done.</li>
+        <li>Easier: scan the whole month's F01 sheets into <b>one PDF</b>, then <b>Upload the month's scans (one PDF)…</b>. FRS shows every page, shares them out across the weeks, and files them all at once.</li>
+        <li>Ticked by mistake? Press <b>Undo</b> on that item. It goes back to open and its F09 line is removed; the audit trail keeps both steps.</li>
         <li>Any fault: <b>Defects F08 / F08A</b> → <b>Raise defect</b> straight away.</li>
       </ol>
 
@@ -23,6 +25,8 @@ export default function Help() {
         <li><b>Flight Logger & F07</b>: read the FlightLogger aircraft report PDF, check the sessions, <b>Save and generate F07</b> → <b>Issue on signed form</b>.</li>
         <li>No simulator sessions that month? Press <b>Mark "no sim sessions this month"</b>. Flight Logger, F04 and F06 close as N/A and the F07 shows zero hours.</li>
         <li><b>Defects</b> → <b>Generate F08A</b>, and <b>Monthly log summary F09</b> → <b>Generate F09</b>. Issue both on the signed form.</li>
+        <li>F04 and F06: scan all the month's sheets into one PDF (or choose several files at once) and <b>Upload scan</b>. Safety reports go in <b>Safety briefing</b> → <b>Upload safety report…</b>.</li>
+        <li>AIRAC: <b>AIRAC</b> → <b>Record update</b> for each cycle loaded. Some months have two cycles (Oct 2026, Sep 2027, Aug 2028): record both; the F09 prints them as "2610 / 2611".</li>
         <li>Back up to the USB drive.</li>
       </ol>
 
@@ -51,7 +55,10 @@ export default function Help() {
       </ol>
 
       <h2>When a signatory or form changes</h2>
-      <p>Settings → <b>Forms & signatures</b> → <b>Replace…</b>. The old signed form stays on file as superseded; forms issued before keep their original signatures.</p>
+      <p>Settings → <b>Forms & signatures</b> → <b>Replace…</b>. The old signed form stays on file as superseded; forms issued before keep their original signatures. To load the whole form set at once, put the PDFs in one folder (names like <i>LLFA-SIM-F01 (Daily_Weekly).pdf</i>; "Signed" in the file or folder name marks the signed copy) and use <b>Load forms from a folder…</b>.</p>
+      <h2>Document library and hours</h2>
+      <p>Put the documents in one folder with a sub-folder for each group (Regulations, FSTD Manual, Certificates, TRC5000 TPM…), then Library → <b>Import a folder…</b>. Each sub-folder becomes a group; files already in the library are skipped, so import again after adding files.</p>
+      <p>Simulator hours on the home page come from the monthly F07. For months before FRS, use <b>Add FlightLogger hours…</b> and choose the FlightLogger aircraft reports: a report from first use until now is split by month.</p>
 
       <h2>What an auditor can rely on</h2>
       <ul>

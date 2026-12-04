@@ -30,6 +30,7 @@ pub const RTYPES: &[RType] = &[
     RType { code: "AIRAC", form_ref: "AIRAC", title: "AIRAC Navigation Data Update", folder: "06_Navigation_Data_AIRAC/{Y}", group: "Navigation data" },
     RType { code: "CERT", form_ref: "CAAM", title: "Certificate (CoQ / UAC)", folder: "01_Certificates", group: "Certification" },
     RType { code: "TN", form_ref: "LLFA-SIM-TN", title: "Technical Note", folder: "05_Configuration_Control/{Y}", group: "Configuration" },
+    RType { code: "SAFETY", form_ref: "SAFETY", title: "Safety report", folder: "09_Safety_Reports/{Y}", group: "Safety" },
     RType { code: "OTHER", form_ref: "", title: "Other evidence", folder: "02_Monthly_Records/{Y}/{M}", group: "Other" },
 ];
 
@@ -74,6 +75,7 @@ pub const SIM_SUBFOLDERS: &[&str] = &[
     "06_Navigation_Data_AIRAC",
     "07_Manuals_TPM",
     "08_Dossier",
+    "09_Safety_Reports",
 ];
 
 pub const ORG_SUBFOLDERS: &[&str] = &[

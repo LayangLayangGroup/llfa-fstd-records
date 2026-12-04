@@ -330,3 +330,30 @@ table.qtests td.mono { width: 64px; color: var(--muted); }
 .linkbtn { background: none; border: 0; padding: 0; color: var(--llfa-blue); text-decoration: underline; cursor: pointer; font: inherit; }
 .gate .choice { display: grid; gap: 4px; margin-top: 14px; }
 .gate .choice .btn { justify-self: start; }
+
+/* Bulk scan: page thumbnails, coloured by the item each page is filed against */
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: baseline; }
+.thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; margin-top: 14px; max-height: 52vh; overflow: auto; padding: 2px; }
+.thumb { margin: 0; border: 3px solid var(--line); border-radius: 6px; background: #fff; padding: 4px; display: flex; flex-direction: column; gap: 4px; }
+.thumb img { width: 100%; height: auto; display: block; border: 1px solid #e5e7eb; }
+.thumb figcaption { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.thumb figcaption span { white-space: nowrap; color: var(--muted); }
+.thumb select.i.sm { flex: 1; min-width: 0; padding: 2px 4px; font-size: 12px; height: auto; }
+/* Hours indicators */
+.hours { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin: 8px 0 18px; }
+.hrs { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 14px 16px; }
+.hrs-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.hrs-head b { font-size: 15px; }
+.hrs-nums { display: flex; gap: 22px; margin: 10px 0 8px; flex-wrap: wrap; }
+.hrs-nums div { display: flex; flex-direction: column; }
+.hrs-nums strong { font-size: 26px; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.hrs-nums small { color: var(--muted); font-size: 12px; }
+.bars { display: flex; align-items: flex-end; gap: 3px; height: 54px; }
+.bars i { flex: 1; background: #c9d6ea; border-radius: 2px 2px 0 0; min-height: 2px; position: relative; }
+.bars i.cur { background: var(--info); }
+.bars-x { display: flex; gap: 3px; font-size: 10px; color: var(--muted); }
+.bars-x span { flex: 1; text-align: center; }
+.ind { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 1px 8px; border-radius: 10px; }
+.ind.up { color: var(--go); background: var(--go-soft); }
+.ind.down { color: #94660a; background: var(--caution-soft); }
+.ind.flat { color: var(--muted); background: #eef0f3; }

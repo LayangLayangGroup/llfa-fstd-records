@@ -3,7 +3,7 @@ import { h } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { call } from '../api.js';
 import { genF09, genF08A } from '../forms.js';
-import { useApp, useData, Err, Modal, Field, Input, Area, Select, RecStatus, ReasonModal, dmy, rid, monthName, todayIso } from '../ui.jsx';
+import { useApp, useData, Err, Modal, Field, Input, Area, Select, RecStatus, ReasonModal, dmy, rid, monthName, todayIso, airacEffective } from '../ui.jsx';
 import { GenerateFooter, getMaster, saveGenerated, sealInfo, attachSigned, openRecord } from '../formsui.jsx';
 
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -29,6 +29,14 @@ function LineModal({ sim, month, line, onClose, onDone }) {
   );
 }
 
+/** "2610, 2611" + "01/10/2026, 29/10/2026" -> [{cycle, effective}]; a missing date is worked out from the cycle. */
+function airacList(cycleTxt, effTxt) {
+  const ids = String(cycleTxt || '').split(/[^0-9]+/).filter((x) => /^\d{4}$/.test(x));
+  const effs = String(effTxt || '').split(/\s*[,;&]\s*|\s+(?:and|\/)\s+/i).map((x) => x.trim()).filter(Boolean);
+  if (!ids.length) return effs.length ? [{ cycle: String(cycleTxt || '').trim(), effective: effs.join(', ') }] : [];
+  return ids.map((c, i) => ({ cycle: c, effective: effs[i] || airacEffective(c) }));
+}
+
 function F09Modal({ ov, onClose, onDone }) {
   const { user, toast } = useApp();
   const sim = ov.sim;
@@ -39,7 +47,7 @@ function F09Modal({ ov, onClose, onDone }) {
     service: auto,
     limitations: openAtEnd.filter((d) => d.impact !== 'N').map((d) => `${d.id}: ${d.description}`).join('; '),
     caamRequired: !!caamD, caamRef: caamD?.caam_ref || '', caamDate: caamD?.caam_date || '',
-    airac: ov.airac.length ? 'completed' : 'notdue', cycle: ov.airac.map((a) => a.cycle).join(' / '), effective: ov.airac.map((a) => dmy(a.effective)).join(' / '),
+    airac: ov.airac.length ? 'completed' : 'notdue', cycle: ov.airac.map((a) => a.cycle).join(', '), effective: ov.airac.map((a) => dmy(a.effective)).join(', '),
     checkedName: lsGet('frs.checkedName') || user.full_name, ackName: '',
   });
   const [err, setErr] = useState('');
@@ -55,7 +63,7 @@ function F09Modal({ ov, onClose, onDone }) {
       ...(await sealInfo()), master: m.bytes, signed: m.signed, masterRef: m.docNo, simShort: sim.short, month: ov.month, lines: ov.activities,
       service: o.service, limitations: o.service === 'serviceable' ? '' : o.limitations,
       caam: { required: o.caamRequired, ref: o.caamRef, date: o.caamDate },
-      airac: { status: o.airac, cycle: o.cycle, effective: o.airac === 'completed' && ov.airac.length === 1 ? ov.airac[0].effective : '' },
+      airac: { status: o.airac, cycles: airacList(o.cycle, o.effective) },
       checkedName: o.checkedName, ackName: o.ackName,
     });
   };
@@ -79,7 +87,7 @@ function F09Modal({ ov, onClose, onDone }) {
         </Field>
         {o.service !== 'serviceable' && <Field label="Limitations / restrictions in effect" full><Area value={o.limitations} onInput={set('limitations')} rows={2} /></Field>}
         {o.caamRequired && <><Field label="Notification ref."><Input value={o.caamRef} onInput={set('caamRef')} /></Field><Field label="Date notified"><input class="i" type="date" value={o.caamDate} onChange={(e) => set('caamDate')(e.currentTarget.value)} /></Field><span /></>}
-        {o.airac === 'completed' && <><Field label="New AIRAC cycle no."><Input value={o.cycle} onInput={set('cycle')} /></Field><Field label="Effective"><Input value={o.effective} onInput={set('effective')} /></Field><span /></>}
+        {o.airac === 'completed' && <><Field label="New AIRAC cycle no." hint={(ov.airac_cycles || []).length > 1 ? `Two cycles this month: ${ov.airac_cycles.map((c) => c.cycle).join(' and ')}. Enter both, e.g. ${ov.airac_cycles.map((c) => c.cycle).join(', ')}` : 'e.g. 2612. For two cycles: 2610, 2611'}><Input value={o.cycle} onInput={(v) => setO({ ...o, cycle: v, effective: airacList(v, '').map((x) => dmy(x.effective)).join(', ') })} /></Field><Field label="Effective" hint="Filled from the cycle; change it if needed"><Input value={o.effective} onInput={set('effective')} /></Field><span /></>}
         <Field label="Checked by (blank form only)"><Input value={o.checkedName} onInput={set('checkedName')} /></Field>
         <Field label="Acknowledged by (blank form only)"><Input value={o.ackName} onInput={set('ackName')} /></Field>
       </div>

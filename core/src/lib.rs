@@ -1014,6 +1014,7 @@ impl App {
         const ALLOWED: &[&str] = &[
             "org_name", "dept_name", "ack_name", "ack_title", "checked_title", "idle_lock_minutes", "backup_reminder_days", "integrity_check_days",
             "default_comment", "programme_start", "backup_dest", "qtg_checker_validation", "org_address", "org_phone", "org_email", "dossier_people", "dossier_agenda", "dossier_findings",
+            "form_footer", "brand_short",
         ];
         for (k, v) in &vals {
             if !ALLOWED.contains(&k.as_str()) {

@@ -162,8 +162,8 @@ export function MonthStepper({ value, onChange }) {
 }
 
 /** Asks for a reason (void, N/A, reopen...). */
-export function ReasonModal({ title, sub, label = 'Reason', action = 'Confirm', danger, onClose, onSubmit }) {
-  const [v, setV] = useState('');
+export function ReasonModal({ title, sub, label = 'Reason', action = 'Confirm', danger, initial = '', onClose, onSubmit }) {
+  const [v, setV] = useState(initial);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   return (
@@ -245,4 +245,15 @@ export function ESignModal({ purpose, onClose, onSigned }) {
       </p>
     </Modal>
   );
+}
+
+/** AIRAC effective date (ISO) for a cycle id such as "2610" (28-day cycle, matches the EUROCONTROL table). */
+export function airacEffective(id) {
+  const m = /^(\d{2})(\d{2})$/.exec(String(id || '').trim());
+  if (!m) return '';
+  const y = 2000 + +m[1], n = +m[2];
+  const ref = Date.UTC(2026, 0, 22), day = 864e5, jan1 = Date.UTC(y, 0, 1);
+  const k = Math.ceil((jan1 - ref) / day / 28);
+  const d = new Date(ref + (k + n - 1) * 28 * day);
+  return d.getUTCFullYear() === y ? d.toISOString().slice(0, 10) : '';
 }

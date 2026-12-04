@@ -327,7 +327,7 @@ fn opens_v1_records_folder() {
     let st = ok(&mut app, "app_state", json!({}));
     assert!(st["root"].is_string());
     let v: String = app.db.as_ref().unwrap().query_row("SELECT v FROM meta WHERE k='schema_version'", [], |r| r.get(0)).unwrap();
-    assert_eq!(v, "2");
+    assert_eq!(v, "3");
 }
 
 #[test]
@@ -445,4 +445,41 @@ fn close_records_returns_to_setup() {
     let app2 = App::new(cfg);
     assert!(app2.root.is_none(), "a restart shows the set-up screen");
     assert!(tmp.path().join("old/00_System/frs.db").is_file(), "the old records are untouched");
+}
+
+#[test]
+fn hours_log_and_reopen_drops_f09_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("records");
+    let mut app = App::new(tmp.path().join("cfg"));
+    ok(&mut app, "setup_root", json!({"root": root.to_string_lossy(), "programme_start": "2026-06"}));
+    ok(&mut app, "create_first_admin", json!({"username": "shakirin", "full_name": "Mohamad Shakirin b Abdullah", "short_name": "Shakirin", "staff_id": "IPH081", "position": "Simulator Manager", "password": "Layang2026!"}));
+    let sim = "TRC5000-P2834-014";
+    ok(&mut app, "hours_import", json!({"sim": sim, "month": "2026-03", "hours": 12.5, "sessions": 6}));
+    assert!(err(&mut app, "hours_import", json!({"sim": sim, "month": "2026-03", "hours": 1.0})).contains("already has hours"));
+    ok(&mut app, "hours_import", json!({"sim": sim, "month": "2026-03", "hours": 14.0, "sessions": 7, "replace": true}));
+    ok(&mut app, "reliability_save", json!({"sim": sim, "month": "2026-11", "scheduled_h": 20.0, "actual_h": 20.0, "sessions": 10}));
+    let h = ok(&mut app, "hours_summary", json!({"month": "2026-11"}));
+    let r = h.as_array().unwrap().iter().find(|x| x["sim"] == sim).unwrap().clone();
+    assert_eq!(r["total_h"].as_f64().unwrap(), 34.0);
+    assert_eq!(r["month_h"].as_f64().unwrap(), 20.0);
+    assert_eq!(r["first_month"], "2026-03");
+    // tick then undo: the F09 line goes with it
+    let y = ok(&mut app, "tasks_year", json!({"sim": sim, "year": 2026}));
+    let t = y["tasks"].as_array().unwrap().iter().find(|t| t["code"] == "WEEKLY" && t["month"] == "2026-07").unwrap().clone();
+    let tid = t["id"].as_i64().unwrap();
+    ok(&mut app, "task_tick", json!({"id": tid, "date": "2026-07-05", "f09": {"work": "Weekly Check"}}));
+    let n = |app: &App| -> i64 { app.db.as_ref().unwrap().query_row("SELECT COUNT(*) FROM activities WHERE task_id=?1 AND void=0", [tid], |r| r.get(0)).unwrap() };
+    assert_eq!(n(&app), 1);
+    let x = ok(&mut app, "task_reopen", json!({"id": tid, "reason": "Ticked done by mistake"}));
+    assert_eq!(x["f09_voided"], 1);
+    assert_eq!(n(&app), 0);
+    for code in ["F04", "F06", "FLOG"] {
+        assert!(y["tasks"].as_array().unwrap().iter().any(|t| t["code"] == code && t["month"] == "2026-10"), "{code} task for Oct");
+    }
+    let ai = ok(&mut app, "airac_info", json!({}));
+    assert!(ai["cycles"].as_array().unwrap().iter().any(|c| c["cycle"] == "2606"));
+    // an old cycle recorded late still closes its own checklist item
+    let r = ok(&mut app, "airac_record", json!({"sim": sim, "cycle": "2606", "installed_on": "2026-06-12"}));
+    assert_eq!(r["tasks_done"].as_array().unwrap().len(), 1);
 }

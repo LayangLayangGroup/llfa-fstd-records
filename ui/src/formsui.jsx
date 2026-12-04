@@ -19,7 +19,7 @@ export const RTYPE_OPTIONS = [
   ['OTHER', 'Other evidence'],
 ];
 
-const VERSION = '2.1.1';
+const VERSION = '2.2.0';
 
 async function sha256hex(bytes) {
   try {
@@ -90,7 +90,7 @@ export function GenerateFooter({ onClose, build, save, busy, setBusy, setErr, fo
 }
 
 export function sealInfo() {
-  return call('seal_head').then((seal) => ({ seal, version: VERSION, generatedAt: nowStamp() }));
+  return Promise.all([call('seal_head'), call('settings_get').catch(() => ({ settings: {} }))]).then(([seal, st]) => ({ seal, version: VERSION, generatedAt: nowStamp(), footer: st.settings?.form_footer === '1' }));
 }
 
 /** File one or more scanned/collected documents as a record, closing checklist items. */
@@ -223,6 +223,27 @@ export const FORM_MASTERS = [
   ['LLFA-SIM-F08A', 'FSTD Master Defect Register'],
   ['LLFA-SIM-F09', 'FSTD Monthly Log Summary'],
 ];
+/** Forms filled in by hand (FRS keeps the current approved copy for printing). */
+export const HAND_FORMS = [
+  ['LLFA-SIM-F01', 'FSTD Daily / Weekly Check'],
+  ['LLFA-SIM-F02', 'FSTD Monthly (50 Hours) Check'],
+  ['LLFA-SIM-F03', 'FSTD 3 / 6 Month Check'],
+  ['LLFA-SIM-F04', 'FSTD Flight / Discrepancy Log'],
+  ['LLFA-SIM-F05', 'Configuration Control Sheet (CCS)'],
+  ['LLFA-SIM-F06', 'Safety Briefing'],
+  ['TRC-SUBJ', 'TRC Subjective Test Form (every 3 months)'],
+];
+
+/** Which form a file is, from its name and folder: "LLFA_FSTD_Forms_LLFA-SIM-F01 (Daily_Weekly).pdf" -> LLFA-SIM-F01. */
+export function recogniseForm(rel) {
+  const name = String(rel || '');
+  const signed = /sign/i.test(name) && !/unsign/i.test(name);
+  if (/subjective/i.test(name)) return { ref: 'TRC-SUBJ', signed };
+  const m = /SIM[-_ ]?F\s?0?(\d{1,2})(A?)(?![0-9])/i.exec(name.split(/[\\/]/).pop()) || /(?:^|[^A-Z0-9])F\s?0?(\d{1,2})(A?)(?![0-9])/i.exec(name.split(/[\\/]/).pop());
+  if (!m) return { ref: '', signed };
+  return { ref: `LLFA-SIM-F${String(+m[1]).padStart(2, '0')}${m[2] ? 'A' : ''}`, signed };
+}
+
 export const SIGNED_NOTE = 'Approved signed form: Checked/Compiled by Mohamad Shakirin, Acknowledged/Reviewed by Capt. Norzi Azman';
 
 export async function seedFormMasters() {

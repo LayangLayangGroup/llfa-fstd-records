@@ -1,5 +1,6 @@
 import { h } from 'preact';
-import { useApp, useData, Err, dmy, simShort } from '../ui.jsx';
+import { useApp, useData, Err, dmy, simShort, todayIso } from '../ui.jsx';
+import { HoursCards } from './hours.jsx';
 
 const SERVICE = {
   serviceable: ['go', 'Serviceable'],
@@ -51,6 +52,9 @@ export default function Dashboard() {
       <div class="split">
         {data.sims.map((s) => <Panel s={s} onOpen={() => nav('sim', { sim: s.sim.id })} />)}
       </div>
+
+      <h2>Simulator hours <span class="sub">from FlightLogger, through the monthly F07</span></h2>
+      <HoursCards month={todayIso().slice(0, 7)} />
 
       <h2>What needs doing <span class="sub">{data.alerts.length ? `${data.alerts.length} item${data.alerts.length > 1 ? 's' : ''}, most urgent first` : ''}</span></h2>
       <div class="sheet alerts">

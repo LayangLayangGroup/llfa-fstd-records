@@ -2,7 +2,8 @@ import { h } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { call, pick, openPath, autostart, isDesktop, bytesToB64, b64ToBytes } from '../api.js';
 import { useApp, useData, Err, Modal, Field, Input, Select, Pill, dmy, dmyhm, baseName, todayIso } from '../ui.jsx';
-import { FORM_MASTERS, openRecord } from '../formsui.jsx';
+import { FORM_MASTERS, HAND_FORMS, recogniseForm, openRecord } from '../formsui.jsx';
+import { pdfText, issueRev } from '../scan.js';
 
 function Org({ data, reload }) {
   const { toast, isManager } = useApp();
@@ -170,32 +171,135 @@ function ReplaceForm({ docNo, title, current, onClose, onDone }) {
   );
 }
 
+const ALL_FORMS = () => [...HAND_FORMS.slice(0, 6), ...FORM_MASTERS, HAND_FORMS[6]].sort((a, b) => a[0].localeCompare(b[0]));
+const formTitle = (ref) => ALL_FORMS().find((f) => f[0] === ref)?.[1] || ref;
+const isFilled = (ref) => FORM_MASTERS.some((f) => f[0] === ref);
+
+/** Loads a whole folder of forms: each PDF is recognised by its name (F01 ... F09, F08A, subjective test). */
+function LoadFormsFolder({ current, onClose, onDone }) {
+  const { toast } = useApp();
+  const [rows, setRows] = useState(null);
+  const [folder, setFolder] = useState('');
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const choose = async () => {
+    const p = await pick({ directory: true, title: 'Folder with the forms (PDF)' });
+    if (!p) return;
+    setErr(''); setBusy('Reading the folder…');
+    try {
+      const d = await call('dir_scan', { path: Array.isArray(p) ? p[0] : p, exts: ['pdf'] });
+      setFolder(d.folder);
+      const shas = await call('files_sha', { paths: d.files.map((f) => f.path) });
+      const seen = new Set();
+      const out = [];
+      for (const f of d.files) {
+        const g = recogniseForm(`${d.folder}/${f.rel}`);
+        const no = g.ref ? `${g.ref}${g.signed ? '-SIGNED' : ''}` : '';
+        const sha = shas.find((x) => x.path === f.path)?.sha256;
+        const cur = no && current(no);
+        let ir = { issue: '', revision: '' };
+        try { ir = issueRev(await pdfText(b64ToBytes((await call('file_b64', { path: f.path })).b64), 1)); } catch {}
+        const same = cur && cur.sha256 === sha;
+        out.push({ ...f, ref: g.ref, signed: g.signed, no, sha, issue: ir.issue || cur?.issue || '', revision: ir.revision || cur?.revision || '', use: !!g.ref && !same && !seen.has(no), same, dup: seen.has(no) });
+        if (no) seen.add(no);
+      }
+      setRows(out);
+    } catch (e) { setErr(e.message); }
+    setBusy('');
+  };
+  const set = (i, k, v) => setRows(rows.map((r, j) => {
+    if (j !== i) return r;
+    const n = { ...r, [k]: v };
+    if (k === 'ref' || k === 'signed') n.no = n.ref ? `${n.ref}${n.signed ? '-SIGNED' : ''}` : '';
+    if (k === 'ref' && !v) n.use = false;
+    return n;
+  }));
+  const load = async () => {
+    setErr('');
+    let n = 0;
+    try {
+      for (const r of rows.filter((x) => x.use && x.no)) {
+        setBusy(`Loading ${r.no}…`);
+        const cur = current(r.no);
+        await call('doc_add', {
+          category: 'FORM', doc_no: r.no, title: `${formTitle(r.ref)} (${r.signed ? 'approved, signed' : 'blank'})`, issue: r.issue, revision: r.revision,
+          applies_to: 'ALL', status: 'current', path: r.path, supersede_id: cur?.id,
+          notes: r.signed ? `Approved signed form, loaded from folder "${folder}"` : `Loaded from folder "${folder}"`,
+        });
+        n++;
+      }
+      toast(`${n} form${n === 1 ? '' : 's'} loaded from "${folder}"`);
+      onDone(); onClose();
+    } catch (e) { setErr(`${n ? `${n} loaded, then: ` : ''}${e.message}`); onDone(); }
+    setBusy('');
+  };
+  const opts = [['', 'Not a form - skip'], ...ALL_FORMS().map(([r, t]) => [r, `${r} - ${t}`])];
+  return (
+    <Modal wide title="Load forms from a folder" sub={`Put the approved forms in one folder (sub-folders are fine). FRS recognises each form by its number in the file name, and treats a file or folder with "Signed" in its name as the signed copy.`} onClose={onClose}
+      footer={[<button class="btn" onClick={onClose}>Cancel</button>, <button class="btn primary" disabled={!!busy || !rows || !rows.some((r) => r.use)} onClick={load}>{busy || `Load ${(rows || []).filter((r) => r.use).length} form(s)`}</button>]}>
+      <Err msg={err} />
+      <div class="row" style={{ marginBottom: 10 }}><button class="btn" disabled={!!busy} onClick={choose}>{rows ? 'Choose another folder…' : 'Choose folder…'}</button><span class="small muted">{busy || folder || 'No folder chosen'}</span></div>
+      {rows && (
+        <div class="tablewrap" style={{ maxHeight: 440, overflow: 'auto' }}><table class="log">
+          <thead><tr><th>Load</th><th>File</th><th>Recognised as</th><th>Signed</th><th>Issue</th><th>Rev</th><th /></tr></thead>
+          <tbody>{rows.map((r, i) => (
+            <tr>
+              <td><input type="checkbox" checked={r.use} disabled={!r.ref} onChange={(e) => set(i, 'use', e.currentTarget.checked)} /></td>
+              <td class="small">{r.rel}</td>
+              <td><Select value={r.ref} onChange={(v) => set(i, 'ref', v)} options={opts} /></td>
+              <td><input type="checkbox" checked={r.signed} onChange={(e) => set(i, 'signed', e.currentTarget.checked)} /></td>
+              <td><input class="i" style={{ width: 50 }} value={r.issue} onInput={(e) => set(i, 'issue', e.currentTarget.value)} /></td>
+              <td><input class="i" style={{ width: 50 }} value={r.revision} onInput={(e) => set(i, 'revision', e.currentTarget.value)} /></td>
+              <td class="small">{r.same ? <Pill kind="go">Same as current</Pill> : r.dup ? <Pill kind="caution">Second file for this form</Pill> : r.ref && current(r.no) ? 'Replaces current' : r.ref ? 'New' : ''}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+      <p class="small muted">The current form is kept as an earlier version, never deleted. F07, F08, F08A and F09 are filled by FRS: if a new one has a different layout, FRS warns you on the first fill so you can check it.</p>
+    </Modal>
+  );
+}
+
 function Forms() {
   const { toast, isManager } = useApp();
   const { data, reload } = useData('docs_list', { category: 'FORM' });
+  const set = useData('settings_get', {});
   const [rep, setRep] = useState(null);
+  const [folder, setFolder] = useState(false);
   const cur = (no) => (data || []).find((d) => d.doc_no === no && d.status === 'current');
   const hist = (no) => (data || []).filter((d) => d.doc_no === no && d.status === 'superseded');
+  const footer = set.data?.settings?.form_footer === '1';
+  const rowsFor = ([ref, title]) => (isFilled(ref) ? [[`${ref}-SIGNED`, title, 'Signed'], [ref, title, 'Blank']] : [[cur(`${ref}-SIGNED`) || !cur(ref) ? `${ref}-SIGNED` : ref, title, 'Hand']]);
   return (
     <div>
-      <p class="muted">FRS fills these four forms. <b>Signed</b> is the approved form with the signatures and stamp already on it (approved by CFI, HoT, Safety, Quality and GGM); forms issued on it are official at once. <b>Blank</b> is for wet signatures. When a signatory changes, replace the signed form here.</p>
-      <div class="tablewrap"><table class="log"><thead><tr><th>Form</th><th>Version</th><th>Current file</th><th>Added</th><th>Signed by / note</th><th>Earlier versions</th><th /></tr></thead><tbody>
-        {FORM_MASTERS.flatMap(([ref, title]) => [[`${ref}-SIGNED`, `${title} (approved, signed)`, 'Signed'], [ref, `${title} (blank)`, 'Blank']]).map(([no, title, kind]) => {
+      <div class="tabhead">
+        <p class="muted" style={{ margin: 0, maxWidth: 900 }}>The department's form set. FRS fills <b>F07, F08, F08A and F09</b> on your forms exactly as they are: <b>Signed</b> is the approved form with signatures and stamp (official at once), <b>Blank</b> is for wet signatures. The other forms are filled in by hand; FRS keeps the current approved copy so you can print it.</p>
+        {isManager && <button class="btn primary" onClick={() => setFolder(true)}>Load forms from a folder…</button>}
+      </div>
+      <div class="tablewrap"><table class="log"><thead><tr><th>Form</th><th>Version</th><th>Current file</th><th>Added</th><th>Note</th><th>Earlier</th><th /></tr></thead><tbody>
+        {ALL_FORMS().flatMap(rowsFor).map(([no, title, kind]) => {
           const c = cur(no);
           return (
             <tr>
-              <td><b>{no.replace('-SIGNED', '')}</b> <Pill kind={kind === 'Signed' ? 'bronze' : 'off'}>{kind}</Pill><div class="small muted">{title.replace(/ \((approved, signed|blank)\)/, '')}</div></td>
-              <td class="small nowrap">{c ? `Issue ${c.issue || '-'} Rev ${c.revision || '-'}` : <Pill kind="warn">Missing</Pill>}</td>
-              <td>{c && <button class="btn ghost sm" onClick={() => openRecord(c.record_id, toast)}>Open</button>}</td>
+              <td><b>{no.replace('-SIGNED', '')}</b> <Pill kind={kind === 'Signed' ? 'bronze' : kind === 'Blank' ? 'off' : 'info'}>{kind === 'Hand' ? (c?.doc_no?.endsWith('-SIGNED') ? 'Signed · by hand' : 'By hand') : kind}</Pill><div class="small muted">{title}</div></td>
+              <td class="small nowrap">{c ? `Issue ${c.issue || '-'} Rev ${c.revision || '-'}` : <Pill kind="warn">Not loaded</Pill>}</td>
+              <td>{c && <button class="btn ghost sm" onClick={() => openRecord(c.record_id, toast)}>Open / print</button>}</td>
               <td class="small nowrap">{c ? `${dmy(c.created_at)} · ${c.created_by}` : ''}</td>
-              <td class="small">{c?.notes && c.notes !== 'Built-in master' ? c.notes : kind === 'Signed' && c ? 'Mohamad Shakirin / Capt. Norzi Azman (as supplied)' : ''}</td>
+              <td class="small">{c?.notes && c.notes !== 'Built-in master' ? c.notes : kind === 'Signed' && c ? 'As supplied with FRS' : ''}</td>
               <td class="small">{hist(no).length || ''}</td>
-              <td class="right">{isManager && <button class="btn sm" onClick={() => setRep({ no, title, c })}>Replace…</button>}</td>
+              <td class="right">{isManager && <button class="btn sm" onClick={() => setRep({ no, title: `${title} (${kind === 'Blank' ? 'blank' : 'approved, signed'})`, c })}>Replace…</button>}</td>
             </tr>
           );
         })}
       </tbody></table></div>
+      {isManager && set.data && (
+        <label class="f check" style={{ marginTop: 14 }}>
+          <input type="checkbox" checked={footer} onChange={async (e) => { try { await call('settings_set', { values: { form_footer: e.currentTarget.checked ? '1' : '0' } }); set.reload(); toast(e.currentTarget.checked ? 'Generated forms will carry the FRS issue line' : 'Generated forms will look exactly like your forms'); } catch (x) { toast(x.message, true); } }} />
+          <span>Print a small FRS issue line (date, audit seal) at the foot of generated forms. Off: the form looks exactly like the approved master; the seal is still kept in the records.</span>
+        </label>
+      )}
       {rep && <ReplaceForm docNo={rep.no} title={rep.title} current={rep.c} onClose={() => setRep(null)} onDone={reload} />}
+      {folder && <LoadFormsFolder current={cur} onClose={() => setFolder(false)} onDone={reload} />}
     </div>
   );
 }

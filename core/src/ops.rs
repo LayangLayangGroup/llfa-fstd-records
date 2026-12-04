@@ -547,9 +547,22 @@ impl App {
         if vstr(&t, "status") == "open" {
             return Err("This item is already open".into());
         }
-        self.db()?.execute("UPDATE tasks SET status='open', record_id=NULL, done_on=NULL, done_by=NULL, na_reason=NULL, updated_at=?1 WHERE id=?2", params![dates::now_ts(), id]).map_err(e)?;
-        self.log("task_reopened", "task", &id.to_string(), json!({"task": vstr(&t, "title"), "reason": reason, "was": vstr(&t, "status"), "record": t["record_id"]}))?;
-        Ok(json!({"ok": true}))
+        let drop_f09 = a.get("drop_f09").and_then(|v| v.as_bool()).unwrap_or(true);
+        self.tx(|app| {
+            app.db()?.execute("UPDATE tasks SET status='open', record_id=NULL, done_on=NULL, done_by=NULL, na_reason=NULL, updated_at=?1 WHERE id=?2", params![dates::now_ts(), id]).map_err(e)?;
+            app.log("task_reopened", "task", &id.to_string(), json!({"task": vstr(&t, "title"), "reason": reason, "was": vstr(&t, "status"), "record": t["record_id"]}))?;
+            let mut voided = 0;
+            if drop_f09 {
+                let lines = query(app.db()?, "SELECT id, work FROM activities WHERE task_id=?1 AND void=0", &[&id])?;
+                for l in lines {
+                    let aid = l["id"].as_i64().unwrap_or(0);
+                    app.db()?.execute("UPDATE activities SET void=1, void_reason=?1 WHERE id=?2", params![format!("Item reopened: {reason}"), aid]).map_err(e)?;
+                    app.log("f09_line_voided", "activity", &aid.to_string(), json!({"work": vstr(&l, "work"), "reason": format!("Item reopened: {reason}")}))?;
+                    voided += 1;
+                }
+            }
+            Ok(json!({"ok": true, "f09_voided": voided}))
+        })
     }
 
     /// Closes checklist items with a record that is already on file.
@@ -813,6 +826,13 @@ impl App {
                 params![sim, month, sched, actual, down, maint, sessions, lost, so(a, "remarks"), io(a, "source_record"), sessions_json, self.uname(), dates::now_ts()],
             )
             .map_err(e)?;
+        // Keep the simulator hours log in step with the F07
+        self.db()?
+            .execute(
+                "INSERT OR REPLACE INTO sim_hours(sim_id,month,hours,sessions,source,record_id,sessions_json,updated_by,updated_at) VALUES(?1,?2,?3,?4,'F07',?5,?6,?7,?8)",
+                params![sim, month, actual, sessions, io(a, "source_record"), a.get("sessions_list").map(|v| v.to_string()), self.uname(), dates::now_ts()],
+            )
+            .map_err(e)?;
         let ta = if sched > 0.0 { (sched - down) / sched * 100.0 } else { 0.0 };
         self.log("reliability_saved", "reliability", &format!("{sim}/{month}"), json!({"scheduled": hours_fmt(sched), "actual": hours_fmt(actual), "downtime": hours_fmt(down), "maintenance": hours_fmt(maint), "sessions": sessions, "lost": lost, "technical_availability": format!("{ta:.1}")}))?;
         Ok(json!({"ok": true}))
@@ -836,7 +856,14 @@ impl App {
             &[],
         )?;
         let history = query(self.db()?, "SELECT * FROM airac_updates ORDER BY effective DESC, sim_id LIMIT 60", &[])?;
+        // Every cycle that can be recorded: from the checklist start (or 1 Jan 2026) to the next one.
+        // From the cycle in force when the checklist started (June 2026 -> 2605, then 2606...)
+        let from = parse(&format!("{}-01", self.setting("programme_start"))).map(airac_effective_on).unwrap_or_else(|_| first_of(2026, 1));
+        let mut all: Vec<Value> = airac_cycles_between(from, t + chrono::Duration::days(28)).into_iter().map(|(id, d)| json!({"cycle": id, "effective": ymd(d)})).collect();
+        all.reverse();
         Ok(json!({
+            "programme_start": self.setting("programme_start"),
+            "cycles": all,
             "current": {"cycle": airac_id(cur), "effective": ymd(cur)},
             "upcoming": next.into_iter().take(6).map(|(id, d)| json!({"cycle": id, "effective": ymd(d)})).collect::<Vec<_>>(),
             "by_sim": by_sim, "history": history,
@@ -853,7 +880,14 @@ impl App {
         if d > dates::today() {
             return Err("Install date is in the future".into());
         }
-        let task_ids = Self::ids(a, "task_ids");
+        let mut task_ids = Self::ids(a, "task_ids");
+        if task_ids.is_empty() {
+            // Close the checklist item for this very cycle, however long ago it was due
+            self.ensure_tasks(&sim, &month_key(eff))?;
+            if let Some(t) = query_one(self.db()?, "SELECT id FROM tasks WHERE sim_id=?1 AND code='AIRAC' AND period_key=?2 AND status='open'", &[&sim, &cycle])? {
+                task_ids.push(t["id"].as_i64().unwrap_or(0));
+            }
+        }
         self.tx(|app| {
             let mut rid = None;
             if let Some(p) = so(a, "path") {
@@ -897,7 +931,7 @@ impl App {
         Ok(json!(query(
             self.db()?,
             "SELECT d.*, r.rel_path, r.sha256, r.size, r.orig_name, r.void_reason AS removed_reason FROM documents d LEFT JOIN records r ON r.id=d.record_id
-             WHERE (?1='' OR d.category=?1) AND (?2='' OR d.status=?2) AND (?3='1' OR d.status<>'removed') ORDER BY d.category, d.doc_no, d.title, d.id DESC",
+             WHERE (?1='' OR d.category=?1) AND (?2='' OR d.status=?2) AND (?3='1' OR d.status<>'removed') ORDER BY COALESCE(d.grp, ''), d.category, d.doc_no, d.title, d.id DESC",
             &[&cat, &st, &removed]
         )?))
     }
@@ -1008,12 +1042,12 @@ impl App {
             }
             app.db()?
                 .execute(
-                    "INSERT INTO documents(category,doc_no,title,issue,revision,effective,review_due,applies_to,status,record_id,notes,created_by,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
-                    params![cat, doc_no, title, so(a, "issue"), so(a, "revision"), so(a, "effective"), so(a, "review_due"), applies, status, id, so(a, "notes"), app.uname(), dates::now_ts()],
+                    "INSERT INTO documents(category,doc_no,title,issue,revision,effective,review_due,applies_to,status,record_id,notes,created_by,created_at,grp) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+                    params![cat, doc_no, title, so(a, "issue"), so(a, "revision"), so(a, "effective"), so(a, "review_due"), applies, status, id, so(a, "notes"), app.uname(), dates::now_ts(), so(a, "grp")],
                 )
                 .map_err(e)?;
             let did = app.db()?.last_insert_rowid();
-            app.log("document_added", "document", &did.to_string(), json!({"category": cat, "doc_no": doc_no, "title": title, "issue": so(a, "issue"), "revision": so(a, "revision"), "status": status, "record": id, "sha256": sha}))?;
+            app.log("document_added", "document", &did.to_string(), json!({"category": cat, "group": so(a, "grp"), "doc_no": doc_no, "title": title, "issue": so(a, "issue"), "revision": so(a, "revision"), "status": status, "record": id, "sha256": sha}))?;
             if let Some(old) = supersede {
                 app.db()?.execute("UPDATE documents SET status='superseded', superseded_by=?1 WHERE id=?2", params![did, old]).map_err(e)?;
                 app.log("document_superseded", "document", &old.to_string(), json!({"by": did}))?;
@@ -1120,7 +1154,7 @@ impl App {
                 parse(&v)?;
             }
         }
-        let fields = ["doc_no", "title", "issue", "revision", "effective", "review_due", "notes"];
+        let fields = ["doc_no", "title", "issue", "revision", "effective", "review_due", "notes", "grp"];
         let mut changes = serde_json::Map::new();
         for k in fields {
             let nv = so(a, k).unwrap_or_default();
@@ -1138,8 +1172,8 @@ impl App {
         self.tx(|app| {
             app.db()?
                 .execute(
-                    "UPDATE documents SET doc_no=?1, title=?2, issue=?3, revision=?4, effective=?5, review_due=?6, notes=?7, applies_to=?8 WHERE id=?9",
-                    params![so(a, "doc_no").unwrap_or_default(), title, so(a, "issue"), so(a, "revision"), so(a, "effective"), so(a, "review_due"), so(a, "notes"), applies, id],
+                    "UPDATE documents SET doc_no=?1, title=?2, issue=?3, revision=?4, effective=?5, review_due=?6, notes=?7, applies_to=?8, grp=?9 WHERE id=?10",
+                    params![so(a, "doc_no").unwrap_or_default(), title, so(a, "issue"), so(a, "revision"), so(a, "effective"), so(a, "review_due"), so(a, "notes"), applies, so(a, "grp"), id],
                 )
                 .map_err(e)?;
             if let Some(rid) = old["record_id"].as_i64() {
