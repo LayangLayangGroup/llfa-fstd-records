@@ -28,6 +28,8 @@ impl App {
             "temp_write" => self.temp_write(a),
             "hours_import" => self.hours_import(a),
             "hours_summary" => self.hours_summary(a),
+            "doc_group_rename" => self.doc_group_rename(a),
+            "hours_year" => self.hours_year(a),
             _ => Err(format!("Unknown command: {cmd}")),
         }
     }
@@ -71,6 +73,53 @@ impl App {
         }
         out.sort_by(|x, y| vstr(x, "rel").to_lowercase().cmp(&vstr(y, "rel").to_lowercase()));
         Ok(json!({"root": root.to_string_lossy(), "folder": root.file_name().map(|x| x.to_string_lossy().to_string()), "files": out}))
+    }
+
+    /// One year month by month for each simulator: hours, sessions, and the F07 figures
+    /// (scheduled, downtime, lost sessions) where an F07 exists. Sessions are listed per day.
+    fn hours_year(&self, a: &Value) -> R<Value> {
+        let year = crate::io(a, "year").ok_or("Year is required")?;
+        let like = format!("{year}-%");
+        let sims = query(self.db()?, "SELECT id, short FROM sims WHERE active=1 ORDER BY sort", &[])?;
+        let mut out = vec![];
+        for sm in sims {
+            let id = vstr(&sm, "id");
+            let hrs = query(self.db()?, "SELECT month, hours, sessions, source, sessions_json FROM sim_hours WHERE sim_id=?1 AND month LIKE ?2", &[&id, &like])?;
+            let rel = query(self.db()?, "SELECT * FROM reliability WHERE sim_id=?1 AND month LIKE ?2", &[&id, &like])?;
+            let mut months = vec![];
+            for m in 1..=12 {
+                let mk = format!("{year}-{m:02}");
+                let h = hrs.iter().find(|r| vstr(r, "month") == mk);
+                let r = rel.iter().find(|r| vstr(r, "month") == mk);
+                let hours = h.and_then(|x| x["hours"].as_f64()).or_else(|| r.and_then(|x| x["actual_h"].as_f64()));
+                let sessions = h.and_then(|x| x["sessions"].as_i64()).or_else(|| r.and_then(|x| x["sessions"].as_i64()));
+                let list = h.and_then(|x| x["sessions_json"].as_str()).or_else(|| r.and_then(|x| x["sessions_json"].as_str())).and_then(|t| serde_json::from_str::<Value>(t).ok());
+                let sched = r.and_then(|x| x["scheduled_h"].as_f64());
+                let down = r.and_then(|x| x["downtime_h"].as_f64());
+                let ta = match (sched, down) { (Some(sc), Some(d)) if sc > 0.0 => Some((sc - d) / sc * 100.0), _ => None };
+                months.push(json!({"month": mk, "hours": hours, "sessions": sessions, "source": h.map(|x| x["source"].clone()).unwrap_or_else(|| if r.is_some() { json!("F07") } else { Value::Null }),
+                    "scheduled_h": sched, "downtime_h": down, "sessions_lost": r.and_then(|x| x["sessions_lost"].as_i64()), "ta": ta, "list": list}));
+            }
+            out.push(json!({"sim": id, "short": sm["short"], "months": months}));
+        }
+        Ok(json!({"year": year, "sims": out}))
+    }
+
+    /// Renames a library group (every document in it); each change is in the audit trail.
+    fn doc_group_rename(&mut self, a: &Value) -> R<Value> {
+        let from = s(a, "from")?;
+        let to = s(a, "to")?.trim().to_string();
+        if to.is_empty() {
+            return Err("Enter the new group name".into());
+        }
+        if to.chars().count() > 80 {
+            return Err("Keep the group name under 80 characters".into());
+        }
+        self.tx(|app| {
+            let n = app.db()?.execute("UPDATE documents SET grp=?1 WHERE grp=?2", params![to, from]).map_err(e)?;
+            app.log("doc_group_renamed", "document", &from, json!({"from": from, "to": to, "documents": n}))?;
+            Ok(json!({"ok": true, "documents": n}))
+        })
     }
 
     /// Writes bytes made in the app (pages split from a scan) to a temporary file, for filing.

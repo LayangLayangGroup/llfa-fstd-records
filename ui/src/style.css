@@ -357,3 +357,39 @@ table.qtests td.mono { width: 64px; color: var(--muted); }
 .ind.up { color: var(--go); background: var(--go-soft); }
 .ind.down { color: #94660a; background: var(--caution-soft); }
 .ind.flat { color: var(--muted); background: #eef0f3; }
+/* Library: long titles and numbers wrap inside their own column */
+.btn.doclink { white-space: normal; text-align: left; line-height: 1.35; display: inline; padding: 0; height: auto; overflow-wrap: anywhere; }
+td.wrapcell { overflow-wrap: anywhere; white-space: normal; }
+.seg.wrap { flex-wrap: wrap; }
+.seg.wrap button { border-bottom: 1px solid var(--line); margin-bottom: -1px; }
+/* Simulator hours page */
+.hchart { width: 100%; height: auto; display: block; }
+.hchart .grid { stroke: var(--line); stroke-width: 1; }
+.hchart .ax { font-size: 11px; fill: var(--muted); }
+.hchart .hit { fill: transparent; }
+.hchart .mg:hover .hit, .hchart .mg.on .hit { fill: var(--info-soft); }
+.legend { display: flex; gap: 14px; font-size: 12.5px; color: var(--muted); }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: baseline; }
+.hourstable td.num { font-variant-numeric: tabular-nums; }
+.hourstable tr.sel td { background: var(--info-soft); }
+.hourstable tr.future td { color: var(--muted); }
+.hourstable th.grouphead { text-align: center; border-bottom: 1px solid var(--line); }
+.hourstable tfoot td { border-top: 2px solid var(--line); }
+.hourstable tr.detail td { background: var(--surface); padding: 12px 14px; }
+.sessgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; }
+table.log.mini { margin-top: 6px; font-size: 12px; }
+table.log.mini td, table.log.mini th { padding: 3px 8px; }
+.printhead { display: none; }
+@media print {
+  .rail, .noprint, .toasts { display: none !important; }
+  .shell { display: block !important; height: auto !important; }
+  .main { overflow: visible !important; height: auto !important; }
+  html, body { height: auto !important; overflow: visible !important; }
+  .page { padding: 0 !important; max-width: none !important; }
+  .printhead { display: flex; justify-content: space-between; border-bottom: 2px solid #1f4e8c; padding-bottom: 6px; margin-bottom: 12px; font-size: 12px; }
+  .hrs, .sheet, .tablewrap { break-inside: avoid; box-shadow: none !important; }
+  body { background: #fff !important; }
+  .hchart .hit { fill: transparent !important; }
+  .hchart { max-height: 220px; }
+}
+.hourstable th.right { text-align: right; }

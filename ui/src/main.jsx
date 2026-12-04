@@ -7,6 +7,7 @@ import Dashboard from './pages/dashboard.jsx';
 import SimWorkspace, { TAB_FOR_CODE } from './pages/sim.jsx';
 import Reports from './pages/reports.jsx';
 import Library from './pages/library.jsx';
+import HoursPage from './pages/hours.jsx';
 import Explorer from './pages/explorer.jsx';
 import Audit from './pages/audit.jsx';
 import Backup from './pages/backup.jsx';
@@ -14,9 +15,9 @@ import Settings from './pages/settings.jsx';
 import Help from './pages/help.jsx';
 import './style.css';
 
-const DEPT = [['reports', 'Annual report & dossier'], ['library', 'Document library'], ['explorer', 'Records explorer'], ['audit', 'Audit & integrity'], ['backup', 'Backup']];
+const DEPT = [['hours', 'Simulator hours'], ['reports', 'Annual report & dossier'], ['library', 'Document library'], ['explorer', 'Records explorer'], ['audit', 'Audit & integrity'], ['backup', 'Backup']];
 const SYS = [['settings', 'Settings'], ['help', 'How to use FRS']];
-const PAGES = { dashboard: Dashboard, sim: SimWorkspace, reports: Reports, library: Library, explorer: Explorer, audit: Audit, backup: Backup, settings: Settings, help: Help };
+const PAGES = { dashboard: Dashboard, sim: SimWorkspace, reports: Reports, library: Library, hours: HoursPage, explorer: Explorer, audit: Audit, backup: Backup, settings: Settings, help: Help };
 
 export function Brand({ light }) {
   // The wordmark is set in Corsiva at the largest size that fits beside the bird; if the font is

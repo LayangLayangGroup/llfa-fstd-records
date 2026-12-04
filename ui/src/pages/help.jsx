@@ -57,7 +57,8 @@ export default function Help() {
       <h2>When a signatory or form changes</h2>
       <p>Settings → <b>Forms & signatures</b> → <b>Replace…</b>. The old signed form stays on file as superseded; forms issued before keep their original signatures. To load the whole form set at once, put the PDFs in one folder (names like <i>LLFA-SIM-F01 (Daily_Weekly).pdf</i>; "Signed" in the file or folder name marks the signed copy) and use <b>Load forms from a folder…</b>.</p>
       <h2>Document library and hours</h2>
-      <p>Put the documents in one folder with a sub-folder for each group (Regulations, FSTD Manual, Certificates, TRC5000 TPM…), then Library → <b>Import a folder…</b>. Each sub-folder becomes a group; files already in the library are skipped, so import again after adding files.</p>
+      <p>Put the documents in one folder with a sub-folder for each group (Regulations, FSTD Manual, Certificates, TRC5000 TPM…), then Library → <b>Import a folder…</b>. Each sub-folder becomes a group; files already in the library are skipped, so import again after adding files. <b>Tidy up names…</b> turns file names into proper titles (no underscores, standard document numbers, issue and revision from the name); <b>Rename group</b> changes a group's name.</p>
+      <p><b>Simulator hours</b> (left menu) shows each year month by month: hours, sessions and technical availability for each simulator, a chart, and every year since first use. Click a month to see its sessions. <b>Print / save as PDF</b> gives a page for the GGM, Head of Training or an audit.</p>
       <p>Simulator hours on the home page come from the monthly F07. For months before FRS, use <b>Add FlightLogger hours…</b> and choose the FlightLogger aircraft reports: a report from first use until now is split by month.</p>
 
       <h2>What an auditor can rely on</h2>
