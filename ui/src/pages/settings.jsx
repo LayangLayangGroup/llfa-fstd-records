@@ -32,8 +32,79 @@ function SimCard({ s, reload }) {
   );
 }
 
+function AddSim({ data, reload }) {
+  const { toast, isManager, onState, layout } = useApp();
+  const [open, setOpen] = useState(false);
+  const split = (data.layout || layout)?.mode === 'split';
+  const [v, setV] = useState({ id: '', short: '', kind: '', caam_id: '', qualification: 'FNPT II', flight_logger_name: '', valid_until: '', host: data.sims[0]?.id || '' });
+  const [err, setErr] = useState('');
+  if (!isManager) return null;
+  if (!open) return <button class="btn" onClick={() => setOpen(true)}>Add a simulator…</button>;
+  const set = (k) => (x) => setV({ ...v, [k]: x });
+  return (
+    <div class="sheet pad" style={{ marginBottom: 14 }}>
+      <h3 style={{ marginTop: 0 }}>Add a simulator</h3>
+      <p class="small muted">For a new FSTD joining the department. It gets its own records folders, the standard checklist programme (change it in Checklist programme) and its own pages, hours and reports. The ID cannot be changed later.</p>
+      <Err msg={err} />
+      <div class="form3">
+        <Field label="Simulator ID (serial)" hint="e.g. TRC6000-XX-001"><Input value={v.id} onInput={set('id')} /></Field>
+        <Field label="Short name" hint="e.g. MEP, SEP, HEL"><Input value={v.short} onInput={set('short')} /></Field>
+        <Field label="Type / software"><Input value={v.kind} onInput={set('kind')} /></Field>
+        <Field label="CAAM ID"><Input value={v.caam_id} onInput={set('caam_id')} /></Field>
+        <Field label="Qualification"><Input value={v.qualification} onInput={set('qualification')} /></Field>
+        <Field label="Name in FlightLogger"><Input value={v.flight_logger_name} onInput={set('flight_logger_name')} /></Field>
+        <Field label="CoQ / UAC valid until" hint="YYYY-MM-DD, can be added later"><Input value={v.valid_until} onInput={set('valid_until')} /></Field>
+        {split && <Field label="Keep its records in" hint="The Google Drive folder of"><Select value={v.host} onChange={set('host')} options={data.sims.map((s) => [s.id, `${s.id}'s Google Drive`])} /></Field>}
+      </div>
+      <div class="row" style={{ marginTop: 12 }}>
+        <button class="btn" onClick={() => setOpen(false)}>Cancel</button>
+        <button class="btn primary" disabled={!v.id.trim() || !v.short.trim()} onClick={async () => { setErr(''); try { const st = await call('sim_add', { ...v, host: split ? v.host : undefined }); onState(st); toast(`${v.id.toUpperCase()} added`); setOpen(false); reload(); } catch (e) { setErr(e.message); } }}>Add simulator</button>
+      </div>
+    </div>
+  );
+}
+
 function Sims({ data, reload }) {
-  return data.sims.map((s) => <SimCard key={s.id} s={s} reload={reload} />);
+  return <>{data.sims.map((s) => <SimCard key={s.id} s={s} reload={reload} />)}<AddSim data={data} reload={reload} /></>;
+}
+
+const fmtBytes = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(2)} GB` : b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.round(b / 1e3)} KB`);
+
+/** This computer's FRS folder, space used by the records, and tidying the folder layout. */
+function Storage() {
+  const { toast } = useApp();
+  const home = useData('home_info', {});
+  const st = useData('storage_report', {});
+  const plan = useData('records_reorganise', { dry_run: true });
+  const [busy, setBusy] = useState(false);
+  return (
+    <div class="sheet pad" style={{ marginTop: 14 }}>
+      <h3 style={{ marginTop: 0 }}>FRS folder on this computer</h3>
+      {home.data && <>
+        <p class="small">{home.data.home} <button class="btn ghost sm" onClick={() => openPath(home.data.home)}>Open</button></p>
+        <dl class="kv small">{home.data.folders.map((f) => <><dt>{f.name}</dt><dd>{f.what} <button class="btn ghost sm" onClick={() => openPath(f.path)}>Open</button></dd></>)}</dl>
+      </>}
+      <h3>Space used by the records</h3>
+      <p class="small muted">The records sync to each simulator's Google account (15 GB free each). Scans at 200 dpi in grey are about 100-300 KB a page. The estimate below assumes the department keeps filing at the same rate.</p>
+      {st.data && (
+        <div class="tablewrap"><table class="log">
+          <thead><tr><th>Folder</th><th class="right">Files</th><th class="right">Used now</th><th class="right">A month (average)</th><th class="right">In 5 years</th><th>Biggest part</th></tr></thead>
+          <tbody>{st.data.roots.map((r) => { const big = [...r.folders].sort((a, b) => b.bytes - a.bytes)[0]; return (
+            <tr><td>{r.name}<div class="tiny muted">{r.path}</div></td><td class="right">{r.files}</td><td class="right">{fmtBytes(r.bytes)}</td><td class="right">{fmtBytes(r.per_month)}</td>
+              <td class="right">{r.five_years > 12e9 ? <Pill kind="warn">{fmtBytes(r.five_years)}</Pill> : r.five_years > 8e9 ? <Pill kind="caution">{fmtBytes(r.five_years)}</Pill> : fmtBytes(r.five_years)}</td>
+              <td class="small">{big ? `${big.name} (${fmtBytes(big.bytes)})` : ''}</td></tr>
+          ); })}</tbody>
+        </table></div>
+      )}
+      {plan.data && plan.data.to_move > 0 && (
+        <div class="notebox" style={{ marginTop: 12 }}>
+          <b>{plan.data.to_move} monthly record(s) are in the older folder layout.</b> FRS now keeps each month's scans in <i>Hand_Filled_Forms</i> and its reports in <i>Monthly_Reports</i>.
+          <div style={{ marginTop: 8 }}><button class="btn primary sm" disabled={busy} onClick={async () => { setBusy(true); try { const r = await call('records_reorganise', {}); toast(`${r.moved} record(s) moved into the new folders${r.problems.length ? `; ${r.problems.length} left where they were` : ''}`, !!r.problems.length); plan.reload(); st.reload(); } catch (e) { toast(e.message, true); } setBusy(false); }}>{busy ? 'Moving…' : 'Move them now'}</button>
+            <span class="small muted"> Each file is checked against its fingerprint before and after; every move is in the audit trail.</span></div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function Programme({ data, reload }) {
@@ -132,6 +203,7 @@ function System({ data }) {
         <button class="btn" onClick={async () => { if (!confirm('Close these records and go to the set-up screen? Nothing is deleted.')) return; try { const s = await call('records_close'); onState(s); } catch (e) { toast(e.message, true); } }}>Set up new records or connect other records…</button>
       </div>
       {L.mode === 'split' && <button class="btn" style={{ marginTop: 12 }} disabled={busy} onClick={async () => { setBusy(true); try { const r = await call('mirror_sync'); toast(`Google Drive copies up to date${r.copied ? ` (${r.copied} file(s) copied to the second Department folder)` : ''}${r.different?.length ? `. ${r.different.length} file(s) differ: run Audit & integrity` : ''}`, !!r.different?.length); } catch (e) { toast(e.message, true); } setBusy(false); }}>Bring the Google Drive copies up to date</button>}
+      <Storage />
       {isDesktop && auto !== null && (
         <label class="f check" style={{ marginTop: 14 }}><input type="checkbox" checked={auto} onChange={async (e) => { const on = e.currentTarget.checked; try { await autostart(on); setAuto(on); toast(on ? 'FRS will open when Windows starts, with today\'s reminders' : 'FRS will not open at start-up'); } catch (x) { toast(String(x), true); } }} /><span>Open FRS when Windows starts, so reminders show every morning</span></label>
       )}

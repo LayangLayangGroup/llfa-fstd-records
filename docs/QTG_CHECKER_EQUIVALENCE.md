@@ -71,7 +71,7 @@ Real runs checked (`node ui/tests/qtg-realrun.mjs <folder> <MQTG> <device> Q1,Q2
 
 ¹ 1f(1) engine acceleration Tt 0.48 s vs MQTG 0.72 s (−33%, tolerance ±10% Tt). NyaPlane reports the test
 successful. Same result as QRT v0.2 (24 Nov 2026 acceptance run) and the hand-made Q1 F03A.
-² 1b(4) has no NyaPlane automatic test.
+² 1b(4) has no NyaPlane automatic test and is not part of the TRC5000 quarterly plan (removed in FRS 2.3).
 
 TRC4000 data mode uses the same column map as TRC5000 (columns 0–80 identical in meaning; TRC4000 has the
 engine-2 columns at zero and one extra column 81). Checked against the NyaPlane Result Analysis values of

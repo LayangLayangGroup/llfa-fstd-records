@@ -13,18 +13,18 @@ pub struct RType {
 }
 
 pub const RTYPES: &[RType] = &[
-    RType { code: "F01", form_ref: "LLFA-SIM-F01", title: "Daily / Weekly Check", folder: "02_Monthly_Records/{Y}/{M}", group: "Maintenance checks" },
-    RType { code: "F02", form_ref: "LLFA-SIM-F02", title: "Monthly (50 Hours) Check", folder: "02_Monthly_Records/{Y}/{M}", group: "Maintenance checks" },
-    RType { code: "F03", form_ref: "LLFA-SIM-F03", title: "3 / 6 Month Check", folder: "02_Monthly_Records/{Y}/{M}", group: "Maintenance checks" },
-    RType { code: "F04", form_ref: "LLFA-SIM-F04", title: "Flight & Discrepancy Log", folder: "02_Monthly_Records/{Y}/{M}", group: "Operations" },
+    RType { code: "F01", form_ref: "LLFA-SIM-F01", title: "Daily / Weekly Check", folder: "02_Monthly_Records/{Y}/{M}/Hand_Filled_Forms", group: "Maintenance checks" },
+    RType { code: "F02", form_ref: "LLFA-SIM-F02", title: "Monthly (50 Hours) Check", folder: "02_Monthly_Records/{Y}/{M}/Hand_Filled_Forms", group: "Maintenance checks" },
+    RType { code: "F03", form_ref: "LLFA-SIM-F03", title: "3 / 6 Month Check", folder: "02_Monthly_Records/{Y}/{M}/Hand_Filled_Forms", group: "Maintenance checks" },
+    RType { code: "F04", form_ref: "LLFA-SIM-F04", title: "Flight & Discrepancy Log", folder: "02_Monthly_Records/{Y}/{M}/Hand_Filled_Forms", group: "Operations" },
     RType { code: "F05", form_ref: "LLFA-SIM-F05", title: "Configuration Control Sheet (CCS)", folder: "05_Configuration_Control/{Y}", group: "Configuration" },
-    RType { code: "F06", form_ref: "LLFA-SIM-F06", title: "Safety Briefing Attendance", folder: "02_Monthly_Records/{Y}/{M}", group: "Operations" },
-    RType { code: "F07", form_ref: "LLFA-SIM-F07", title: "Utilisation / Reliability Report", folder: "02_Monthly_Records/{Y}/{M}", group: "Monthly reports" },
+    RType { code: "F06", form_ref: "LLFA-SIM-F06", title: "Safety Briefing Attendance", folder: "02_Monthly_Records/{Y}/{M}/Hand_Filled_Forms", group: "Operations" },
+    RType { code: "F07", form_ref: "LLFA-SIM-F07", title: "Utilisation / Reliability Report", folder: "02_Monthly_Records/{Y}/{M}/Monthly_Reports", group: "Monthly reports" },
     RType { code: "F08", form_ref: "LLFA-SIM-F08", title: "Defect Log Form", folder: "03_Defects/{Y}", group: "Defects" },
-    RType { code: "F08A", form_ref: "LLFA-SIM-F08A", title: "Master Defect Register", folder: "02_Monthly_Records/{Y}/{M}", group: "Monthly reports" },
-    RType { code: "F09", form_ref: "LLFA-SIM-F09", title: "Monthly Log Summary", folder: "02_Monthly_Records/{Y}/{M}", group: "Monthly reports" },
-    RType { code: "SUBJ", form_ref: "TRC-SUBJ", title: "TRC Subjective Test", folder: "02_Monthly_Records/{Y}/{M}", group: "Maintenance checks" },
-    RType { code: "FLOG", form_ref: "FLIGHTLOGGER", title: "Flight Logger Report", folder: "02_Monthly_Records/{Y}/{M}", group: "Operations" },
+    RType { code: "F08A", form_ref: "LLFA-SIM-F08A", title: "Master Defect Register", folder: "02_Monthly_Records/{Y}/{M}/Monthly_Reports", group: "Monthly reports" },
+    RType { code: "F09", form_ref: "LLFA-SIM-F09", title: "Monthly Log Summary", folder: "02_Monthly_Records/{Y}/{M}/Monthly_Reports", group: "Monthly reports" },
+    RType { code: "SUBJ", form_ref: "TRC-SUBJ", title: "TRC Subjective Test", folder: "02_Monthly_Records/{Y}/{M}/Hand_Filled_Forms", group: "Maintenance checks" },
+    RType { code: "FLOG", form_ref: "FLIGHTLOGGER", title: "Flight Logger Report", folder: "02_Monthly_Records/{Y}/{M}/Monthly_Reports", group: "Operations" },
     RType { code: "QTG", form_ref: "LLFA-SIM-F03A", title: "QTG quarterly check", folder: "04_QTG/{Y}", group: "QTG" },
     RType { code: "MQTG", form_ref: "MQTG", title: "Approved MQTG (reference data and plots)", folder: "04_QTG/MQTG", group: "QTG" },
     RType { code: "AIRAC", form_ref: "AIRAC", title: "AIRAC Navigation Data Update", folder: "06_Navigation_Data_AIRAC/{Y}", group: "Navigation data" },
@@ -140,7 +140,8 @@ LAYOUT
   TRC5000-P2834-014\          Records for the MEP FNPT II (CAAM ID MY-3002)
   TRC4000-C172G-31\           Records for the SEP FNPT II (CAAM ID MY-3001)
       01_Certificates\           CoQ / UAC and supplier certificates
-      02_Monthly_Records\YYYY\YYYY-MM\   F01-F09, F08A, subjective tests,
+      02_Monthly_Records\YYYY\YYYY-MM_Month\Hand_Filled_Forms\  scans of F01-F04, F06, subjective tests
+      02_Monthly_Records\YYYY\YYYY-MM_Month\Monthly_Reports\    F07, F08A, F09, FlightLogger reports,
                                  Flight Logger reports for that month
       03_Defects\YYYY\           F08 defect forms, by Defect ID
       04_QTG\YYYY\               QTG quarterly checks (report, run files, manifest); 04_QTG\MQTG\ approved MQTG

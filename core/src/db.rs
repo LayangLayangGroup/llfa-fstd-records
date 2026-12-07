@@ -156,7 +156,19 @@ CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON events
   BEGIN SELECT RAISE(ABORT, 'The audit trail is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS records_no_delete BEFORE DELETE ON records
   BEGIN SELECT RAISE(ABORT, 'Records cannot be deleted; void them with a reason'); END;
-CREATE TRIGGER IF NOT EXISTS records_seal BEFORE UPDATE OF sha256, rel_path, size, created_at, created_by ON records
+CREATE TABLE IF NOT EXISTS record_moves(
+  id INTEGER PRIMARY KEY, record_id INTEGER NOT NULL, from_rel TEXT NOT NULL, to_rel TEXT NOT NULL,
+  sha256 TEXT NOT NULL, moved_by TEXT, moved_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS record_moves_append_only BEFORE UPDATE ON record_moves
+  BEGIN SELECT RAISE(ABORT, 'The move log is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS record_moves_no_delete BEFORE DELETE ON record_moves
+  BEGIN SELECT RAISE(ABORT, 'The move log is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS records_seal2 BEFORE UPDATE OF sha256, size, created_at, created_by ON records
+  BEGIN SELECT RAISE(ABORT, 'A sealed record file cannot be changed'); END;
+-- A record's file may only change folder through a logged move of the same, unchanged file
+CREATE TRIGGER IF NOT EXISTS records_path_seal BEFORE UPDATE OF rel_path ON records
+  WHEN NOT EXISTS (SELECT 1 FROM record_moves m WHERE m.record_id=OLD.id AND m.from_rel=OLD.rel_path AND m.to_rel=NEW.rel_path AND m.sha256=OLD.sha256)
   BEGIN SELECT RAISE(ABORT, 'A sealed record file cannot be changed'); END;
 CREATE TRIGGER IF NOT EXISTS defects_no_delete BEFORE DELETE ON defects
   BEGIN SELECT RAISE(ABORT, 'Defect IDs are never deleted or reused'); END;
@@ -178,6 +190,8 @@ CREATE TRIGGER IF NOT EXISTS users_no_delete BEFORE DELETE ON users
            note TEXT, set_by TEXT, set_at TEXT, PRIMARY KEY(sim_id, month));",
     )
     .map_err(|e| e.to_string())?;
+    // FRS 2.3: the old all-in-one seal trigger is replaced by records_seal2 + records_path_seal
+    db.execute_batch("DROP TRIGGER IF EXISTS records_seal;").map_err(|e| e.to_string())?;
     // v3 (FRS 2.2): library groups taken from the folder structure, and the simulator hours log.
     let has_grp: i64 = db
         .query_row("SELECT COUNT(*) FROM pragma_table_info('documents') WHERE name='grp'", [], |r| r.get(0))

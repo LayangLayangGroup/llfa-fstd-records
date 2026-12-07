@@ -145,7 +145,7 @@ pub fn check_password(pw: &str, hash: &str) -> bool {
 
 const OPEN_CMDS: &[&str] = &["app_state", "setup_root", "open_root", "setup_split", "connect_split", "inspect_folder", "setup_hints", "create_first_admin", "login", "logout", "suggest_roots", "flush"];
 const ADMIN_CMDS: &[&str] = &[
-    "user_create", "user_update", "user_reset_password", "handover", "records_close", "sim_update", "settings_set", "programme_update", "programme_add",
+    "user_create", "user_update", "user_reset_password", "handover", "records_close", "sim_update", "sim_add", "records_reorganise", "doc_group_rename", "settings_set", "programme_update", "programme_add",
 ];
 
 impl App {
@@ -284,6 +284,9 @@ impl App {
         }
         match cmd {
             "app_state" => self.app_state(),
+            "home_info" => self.home_info(),
+            "scan_acquire" => self.scan_acquire(a),
+            "storage_report" => self.storage_report(),
             "suggest_roots" => self.suggest_roots(),
             "setup_root" => self.setup_root(a),
             "setup_split" => self.setup_split(a),
@@ -313,6 +316,7 @@ impl App {
             "settings_get" => self.settings_get(),
             "settings_set" => self.settings_set(a),
             "sim_update" => self.sim_update(a),
+            "sim_add" => self.sim_add(a),
             "programme_update" => self.programme_update(a),
             _ => self.call_ops(cmd, a),
         }
@@ -401,6 +405,22 @@ impl App {
         let db = Connection::open(&lay.db).map_err(|x| format!("Cannot open the records database: {x}"))?;
         db.busy_timeout(std::time::Duration::from_secs(5)).map_err(e)?;
         db::migrate(&db)?;
+        // Simulators added later keep their records inside another simulator's Google Drive folder
+        let mut lay = lay;
+        if lay.is_split() {
+            let mut st = db.prepare("SELECT k, v FROM settings WHERE k LIKE 'sim_host:%'").map_err(e)?;
+            let hosted: Vec<(String, String)> = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(e)?.filter_map(|x| x.ok()).collect();
+            drop(st);
+            for (k, host) in hosted {
+                let id = k.trim_start_matches("sim_host:").to_string();
+                if lay.sims.iter().any(|(s, _)| *s == id) {
+                    continue;
+                }
+                if let Some(base) = lay.sims.iter().find(|(s, _)| *s == host).map(|(_, p)| p.clone()) {
+                    lay.sims.push((id, base));
+                }
+            }
+        }
         self.db = Some(db);
         self.root = Some(lay.dept.clone());
         self.lay = Some(lay);
@@ -1050,6 +1070,66 @@ impl App {
         self.settings_get()
     }
 
+    /// Adds a simulator (FSTD) to the records: its details, its own folder set and the
+    /// standard checklist programme. In the Google Drive layout its folder goes into the
+    /// Google Drive folder of an existing simulator ("host").
+    fn sim_add(&mut self, a: &Value) -> R<Value> {
+        let id = s(a, "id")?.trim().to_uppercase();
+        if id.len() < 3 || id.len() > 40 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            return Err("The simulator ID uses letters, numbers and dashes only (for example TRC6000-XX-001)".into());
+        }
+        if query_one(self.db()?, "SELECT id FROM sims WHERE id=?1", &[&id])?.is_some() {
+            return Err(format!("{id} is already in the records"));
+        }
+        let short = s(a, "short")?.trim().to_string();
+        let lay = self.layout()?.clone();
+        let host = so(a, "host");
+        if lay.is_split() {
+            let h = host.clone().ok_or("Choose which Google Drive folder keeps this simulator's records")?;
+            if !lay.sims.iter().any(|(s, _)| *s == h) {
+                return Err(format!("{h} is not one of the simulator folders"));
+            }
+        }
+        let g = |k: &str| so(a, k).unwrap_or_default();
+        if !g("valid_until").is_empty() {
+            dates::parse(&g("valid_until"))?;
+        }
+        self.tx(|app| {
+            let db = app.db()?;
+            let sort: i64 = db.query_row("SELECT COALESCE(MAX(sort),0)+1 FROM sims", [], |r| r.get(0)).map_err(e)?;
+            db.execute(
+                "INSERT INTO sims(id,short,label,kind,caam_id,qualification,flight_logger_name,coq_no,coq_issued,uac_no,uac_issued,valid_until,qyear_start,sort) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+                params![id, short, format!("{id} ({short})"), g("kind"), g("caam_id"), g("qualification"), g("flight_logger_name"), g("coq_no"), g("coq_issued"), g("uac_no"), g("uac_issued"), g("valid_until"), if g("qyear_start").is_empty() { "06-01".to_string() } else { g("qyear_start") }, sort],
+            )
+            .map_err(e)?;
+            for (n, p) in catalog::default_programme().into_iter().enumerate() {
+                db.execute(
+                    "INSERT INTO programme(sim_id,code,title,form_ref,rtype,freq,due_rule,months,f09_text,allow_na,sort) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                    params![id, p.0, p.1, p.2, p.3, p.4, p.5, p.6, p.7, p.8 as i64, n as i64],
+                )
+                .map_err(e)?;
+            }
+            if let Some(h) = &host {
+                db.execute("INSERT OR REPLACE INTO settings(k,v) VALUES(?1,?2)", params![format!("sim_host:{id}"), h]).map_err(e)?;
+            }
+            app.log("simulator_added", "sim", &id, json!({"id": id, "short": short, "host": host, "caam_id": g("caam_id"), "qualification": g("qualification")}))?;
+            Ok(())
+        })?;
+        if let (Some(h), true) = (&host, lay.is_split()) {
+            let base = lay.sims.iter().find(|(s, _)| s == h).map(|(_, p)| p.clone()).unwrap();
+            if let Some(l) = self.lay.as_mut() {
+                l.sims.push((id.clone(), base));
+            }
+            self.save_config()?;
+        }
+        let dir = self.sim_dir(&id)?;
+        for sub in catalog::SIM_SUBFOLDERS {
+            fs::create_dir_all(dir.join(sub)).map_err(e)?;
+        }
+        self.ensure_all_tasks()?;
+        self.app_state()
+    }
+
     fn programme_update(&mut self, a: &Value) -> R<Value> {
         let id = i(a, "id")?;
         let f = a.get("fields").and_then(|v| v.as_object()).ok_or("Missing fields")?.clone();
@@ -1083,6 +1163,7 @@ impl App {
 
 #[cfg(test)]
 mod tests;
+mod home;
 
 /// Reads the audit-trail position and identity of a database file without changing it.
 pub fn snapshot_info(p: &Path) -> R<Value> {

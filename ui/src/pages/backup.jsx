@@ -10,7 +10,12 @@ export default function Backup() {
   const [dest, setDest] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  useEffect(() => { if (settings.data && !dest) setDest(settings.data.settings.backup_dest || ''); }, [settings.data]);
+  useEffect(() => {
+    if (settings.data && !dest) {
+      if (settings.data.settings.backup_dest) setDest(settings.data.settings.backup_dest);
+      else call('home_info').then((h) => setDest(h.folders.find((f) => f.name === '04_Backups')?.path || '')).catch(() => {});
+    }
+  }, [settings.data]);
   const run = async () => {
     setBusy(true);
     setErr('');

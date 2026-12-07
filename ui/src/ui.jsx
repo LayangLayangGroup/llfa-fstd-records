@@ -257,3 +257,9 @@ export function airacEffective(id) {
   const d = new Date(ref + (k + n - 1) * 28 * day);
   return d.getUTCFullYear() === y ? d.toISOString().slice(0, 10) : '';
 }
+
+/** Last day of the current month (ISO): the latest date a checklist entry may carry. */
+export function monthEndIso() {
+  const t = new Date();
+  return new Date(Date.UTC(t.getFullYear(), t.getMonth() + 1, 0)).toISOString().slice(0, 10);
+}

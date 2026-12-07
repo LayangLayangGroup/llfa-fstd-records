@@ -396,3 +396,49 @@ table.log.mini td, table.log.mini th { padding: 3px 8px; }
   .hchart { max-height: 220px; }
 }
 .hourstable th.right { text-align: right; }
+/* Library: groups on the left, documents on the right */
+.libgrid { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 22px; align-items: start; }
+.libnav { position: sticky; top: 12px; display: flex; flex-direction: column; gap: 2px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+.libnav > button { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; background: none; border: 0; border-radius: 6px; padding: 8px 10px; font: inherit; font-size: 14px; color: inherit; cursor: pointer; }
+.libnav > button:hover { background: var(--info-soft); }
+.libnav > button.on { background: var(--ink, #12203a); color: #fff; }
+.libnav > button b { font-weight: 500; font-size: 12px; min-width: 22px; text-align: center; border-radius: 9px; padding: 1px 6px; background: rgba(127,127,127,.15); }
+.libnav > button.on b { background: rgba(255,255,255,.2); }
+.libmain { min-width: 0; }
+.libhead { display: flex; align-items: baseline; gap: 12px; margin: 4px 0 8px; }
+.libhead h3 { margin: 0; }
+.libtable th.doccol { min-width: 240px; width: 44%; }
+details.menu { position: relative; display: inline-block; }
+details.menu > summary { list-style: none; cursor: pointer; }
+details.menu > summary::-webkit-details-marker { display: none; }
+details.menu > summary::after { content: ' ▾'; font-size: 10px; }
+.menu-pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 190px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(15, 23, 42, .14); padding: 4px; display: flex; flex-direction: column; }
+.menu-pop button { text-align: left; background: none; border: 0; padding: 8px 10px; border-radius: 6px; font: inherit; font-size: 13.5px; color: inherit; cursor: pointer; white-space: nowrap; }
+.menu-pop button:hover { background: var(--info-soft); }
+@media (max-width: 1100px) { .libgrid { grid-template-columns: 1fr; } .libnav { position: static; flex-direction: row; flex-wrap: wrap; } }
+.libmain .tablewrap { overflow: visible; }
+/* Dashboard */
+.kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin: 4px 0 20px; }
+.kpi { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 10px; padding: 12px 14px; font: inherit; color: inherit; cursor: pointer; min-width: 0; }
+.kpi:disabled { cursor: default; }
+.kpi:not(:disabled):hover { box-shadow: 0 4px 14px rgba(15, 23, 42, .08); }
+.kpi.go { border-left-color: var(--go); }
+.kpi.caution { border-left-color: #d49b12; }
+.kpi.warn { border-left-color: var(--warn); }
+.kpi-label { font-size: 12.5px; color: var(--muted); }
+.kpi strong { font-size: 26px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.kpi-sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.annun .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; margin: 12px 2px 0; padding-top: 10px; border-top: 1px solid #1d2944; }
+.annun .facts div { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; }
+.annun .facts dt { color: #7d8aa6; }
+.annun .facts dd { margin: 0; color: #e3e8f2; text-align: right; }
+.annun .facts dt { white-space: nowrap; }
+.annun .coming { margin: 10px 2px 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; }
+.annun .coming span { color: #c8b083; margin-right: 4px; }
+.annun .coming em { font-style: normal; color: #cdd5e4; background: #151f36; border: 1px solid #222f4d; border-radius: 12px; padding: 2px 9px; }
+.dash2 { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 18px; }
+.activity .act { display: flex; gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.activity .act:last-of-type { border-bottom: 0; }
+.activity .when { width: 74px; flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (max-width: 1560px) { .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1300px) { .dash2 { grid-template-columns: 1fr; } }

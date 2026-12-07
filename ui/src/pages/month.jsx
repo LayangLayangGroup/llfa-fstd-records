@@ -103,14 +103,14 @@ export function F08AModal({ sim, month, onClose, onDone }) {
   const [busy, setBusy] = useState(false);
   useEffect(() => { call('settings_get').then((s) => setNames((x) => ({ ...x, reviewed: s.settings.ack_name || '' }))).catch(() => {}); }, []);
   return (
-    <Modal wide title={`Master Defect Register (F08A) - ${monthName(month)}`} sub={`${sim.id} · defects open during the month, or raised or closed in it`} onClose={onClose}
+    <Modal wide title={`Master Defect Register (F08A) - ${monthName(month)}`} sub={`${sim.id} · every defect raised up to the end of ${monthName(month)}, with its status at month end`} onClose={onClose}
       footer={data && <GenerateFooter formRef="LLFA-SIM-F08A" onClose={onClose} busy={busy} setBusy={setBusy} setErr={setErr}
         build={async ({ signed }) => { const m = await getMaster('LLFA-SIM-F08A', signed); return genF08A({ ...(await sealInfo()), master: m.bytes, signed: m.signed, masterRef: m.docNo, month, defects: data.defects, summary: data.summary, compiledName: names.compiled, reviewedName: names.reviewed }); }}
         save={async (bytes, status) => { const id = await saveGenerated({ sim: sim.id, rtype: 'F08A', period: month, title: `Master Defect Register ${monthName(month)}`, bytes, status }); toast(`F08A ${status === 'signed' ? 'issued' : 'saved'} as ${rid(id)}`); onDone(); }} />}>
       <Err msg={err} />
       {data && (
         <>
-          <p>{data.defects.length ? `${data.defects.length} defect${data.defects.length > 1 ? 's' : ''} on the register` : 'No defects this month - the register shows the month with zero counts.'} · opened {data.summary.opened} · closed {data.summary.closed} · carried forward {data.summary.carried}</p>
+          <p>{data.defects.length ? `${data.defects.length} defect${data.defects.length > 1 ? 's' : ''} on the register` : 'No defects raised yet - the register shows the month with zero counts.'} · opened {data.summary.opened} · closed {data.summary.closed} · carried forward {data.summary.carried}</p>
           <div class="form">
             <Field label="Compiled by (blank form only)"><Input value={names.compiled} onInput={(v) => setNames({ ...names, compiled: v })} /></Field>
             <Field label="Reviewed by (blank form only)"><Input value={names.reviewed} onInput={(v) => setNames({ ...names, reviewed: v })} /></Field>

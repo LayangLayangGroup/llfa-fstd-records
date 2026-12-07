@@ -3,7 +3,7 @@
 import { h } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { call, pick } from '../api.js';
-import { useApp, useData, Err, Modal, Field, Pill, ReasonModal, MonthStepper, dmy, rid, monthName, baseName, MONTHS } from '../ui.jsx';
+import { useApp, useData, Err, Modal, Field, Pill, ReasonModal, MonthStepper, dmy, rid, monthName, baseName, MONTHS, monthEndIso } from '../ui.jsx';
 import { openRecord } from '../formsui.jsx';
 import Reliability from './reliability.jsx';
 import Defects from './defects.jsx';
@@ -11,6 +11,7 @@ import Qtg from './qtg.jsx';
 import Airac from './airac.jsx';
 import { F09Tab } from './month.jsx';
 import { SimDocs } from './library.jsx';
+import { ScanPages } from '../scanui.jsx';
 import { pickScans, mergeToPdf, thumbnails, extractPages, tempFile, oneFile, rangesText } from '../scan.js';
 
 export const TABS = [
@@ -83,7 +84,7 @@ export function YearStrip({ tasks, year, month, onMonth, today, start, noSess = 
 
 function TickRow({ t, today, onDone }) {
   const { toast, user } = useApp();
-  const [date, setDate] = useState(t.due_date < today ? t.due_date : today);
+  const [date, setDate] = useState(t.due_date < today ? t.due_date : t.window_start > today && t.window_start <= monthEndIso() ? t.window_start : today);
   const [line, setLine] = useState(!!t.f09_text);
   const [undo, setUndo] = useState(false);
   const [repl, setRepl] = useState(false);
@@ -95,9 +96,10 @@ function TickRow({ t, today, onDone }) {
     try { await fn(); toast(msg); onDone(); } catch (e) { toast(e.message, true); }
     setBusy(false);
   };
-  const upload = async () => {
+  const [scanning, setScanning] = useState(false);
+  const upload = async (given) => {
     // One or several files (PDF pages or photos): several are joined into one PDF in the order chosen
-    const ps = await pickScans(`Scan(s) of ${t.title} - choose one or more files`);
+    const ps = Array.isArray(given) ? given : await pickScans(`Scan(s) of ${t.title} - choose one or more files`);
     if (!ps.length) return;
     run(async () => {
       const path = await oneFile(ps, `${t.title} (scan).pdf`);
@@ -121,14 +123,16 @@ function TickRow({ t, today, onDone }) {
       <div class="tick-act">
         {t.status === 'open' && (
           <>
-            <input class="i" type="date" value={date} max={today} onChange={(e) => setDate(e.currentTarget.value)} aria-label="Date done" style={{ width: 150 }} />
+            <input class="i" type="date" value={date} max={monthEndIso()} onChange={(e) => setDate(e.currentTarget.value)} aria-label="Date done" style={{ width: 150 }} />
             {t.f09_text && <label class="f check small" title="Adds a line to this month's F09"><input type="checkbox" checked={line} onChange={(e) => setLine(e.currentTarget.checked)} /><span>F09 line</span></label>}
             <button class="btn go" disabled={busy || st === 'future' && date < t.window_start} onClick={() => run(() => call('task_tick', { id: t.id, date, f09: f09() }), `${t.title}: done`)}>Tick done</button>
-            <button class="btn" disabled={busy} onClick={upload}>Upload scan</button>
+            <button class="btn" disabled={busy} onClick={() => upload()}>Upload scan</button>
+            <button class="btn ghost sm" disabled={busy} onClick={() => setScanning(true)} title="Scan from the scanner">Scan…</button>
             {!!t.allow_na && <button class="btn ghost sm" onClick={() => setNa(true)}>N/A</button>}
           </>
         )}
-        {t.status === 'done' && !t.record_id && <button class="btn" disabled={busy} onClick={upload}>Upload scan</button>}
+        {t.status === 'done' && !t.record_id && <><button class="btn" disabled={busy} onClick={() => upload()}>Upload scan</button><button class="btn ghost sm" disabled={busy} onClick={() => setScanning(true)} title="Scan from the scanner">Scan…</button></>}
+        {scanning && <ScanPages title={t.title} onClose={() => setScanning(false)} onDone={(ps) => upload(ps)} />}
         {t.status === 'done' && !!t.record_id && <button class="btn ghost sm" onClick={() => setRepl(true)}>Replace scan</button>}
         {t.status !== 'open' && <button class="btn sm" title="Reopen this item" onClick={() => setUndo(true)}>Undo</button>}
       </div>
@@ -153,12 +157,13 @@ function BulkScan({ items, title, onClose, onDone }) {
   const [scan, setScan] = useState(null);
   const [thumbs, setThumbs] = useState([]);
   const [assign, setAssign] = useState([]);
-  const [dates, setDates] = useState(() => Object.fromEntries(items.map((t) => [t.id, t.status === 'done' ? t.done_on : t.due_date < today ? t.due_date : today])));
+  const [dates, setDates] = useState(() => Object.fromEntries(items.map((t) => [t.id, t.status === 'done' ? t.done_on : t.due_date < today ? t.due_date : t.window_start > today ? t.window_start : today])));
   const [lines, setLines] = useState(() => Object.fromEntries(items.map((t) => [t.id, !!t.f09_text])));
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
-  const choose = async () => {
-    const ps = await pickScans(`Scans for ${title} - one PDF with all pages, or several files`);
+  const [scanning, setScanning] = useState(false);
+  const choose = async (given) => {
+    const ps = Array.isArray(given) ? given : await pickScans(`Scans for ${title} - one PDF with all pages, or several files`);
     if (!ps.length) return;
     setErr(''); setBusy('Reading the scan…');
     try {
@@ -177,7 +182,7 @@ function BulkScan({ items, title, onClose, onDone }) {
     setErr('');
     const todo = items.filter((t) => pagesOf(t.id).length);
     if (!todo.length) return setErr('No pages are given to any item');
-    for (const t of todo) if (t.status === 'open' && dates[t.id] > today) return setErr(`${t.title}: the date done cannot be in the future`);
+    for (const t of todo) if (t.status === 'open' && dates[t.id] > monthEndIso()) return setErr(`${t.title}: the date done cannot be after the end of this month`);
     let n = 0;
     try {
       for (const t of todo) {
@@ -199,7 +204,9 @@ function BulkScan({ items, title, onClose, onDone }) {
       footer={[<button class="btn" onClick={onClose}>Cancel</button>, <button class="btn primary" disabled={!!busy || !scan} onClick={file}>{busy || `File ${items.filter((t) => pagesOf(t.id).length).length} item(s)`}</button>]}>
       <Err msg={err} />
       <div class="row" style={{ marginBottom: 10 }}>
-        <button class="btn" disabled={!!busy} onClick={choose}>{scan ? 'Choose other scan…' : 'Choose scan(s)…'}</button>
+        <button class="btn" disabled={!!busy} onClick={() => choose()}>{scan ? 'Choose other scan…' : 'Choose scan(s)…'}</button>
+        <button class="btn" disabled={!!busy} onClick={() => setScanning(true)}>Scan from scanner…</button>
+        {scanning && <ScanPages title={title} onClose={() => setScanning(false)} onDone={(ps) => choose(ps)} />}
         <span class="small muted">{busy || (scan ? `${scan.pages} page(s) from ${scan.sources.map((x) => x.name.split(/[\\/]/).pop()).join(', ')}` : 'No scan chosen')}</span>
       </div>
       <table class="log"><thead><tr><th>Item</th><th>Pages</th><th>Date done</th><th>F09 line</th></tr></thead><tbody>
@@ -207,7 +214,7 @@ function BulkScan({ items, title, onClose, onDone }) {
           <tr>
             <td><span class="swatch" style={{ background: color(t.id) }} /> <b>{t.title}</b>{t.status === 'done' && <div class="small muted">Ticked {dmy(t.done_on)} · scan missing</div>}</td>
             <td class="small">{scan ? rangesText(pagesOf(t.id)) || <span class="muted">none</span> : ''}</td>
-            <td>{t.status === 'open' ? <input class="i" type="date" value={dates[t.id]} max={today} onChange={(e) => setDates({ ...dates, [t.id]: e.currentTarget.value })} style={{ width: 150 }} /> : <span class="small">{dmy(t.done_on)}</span>}</td>
+            <td>{t.status === 'open' ? <input class="i" type="date" value={dates[t.id]} max={monthEndIso()} onChange={(e) => setDates({ ...dates, [t.id]: e.currentTarget.value })} style={{ width: 150 }} /> : <span class="small">{dmy(t.done_on)}</span>}</td>
             <td>{t.status === 'open' && t.f09_text ? <input type="checkbox" checked={lines[t.id]} onChange={(e) => setLines({ ...lines, [t.id]: e.currentTarget.checked })} aria-label="Add F09 line" /> : ''}</td>
           </tr>
         ))}
@@ -263,7 +270,7 @@ function SafetyReports({ sim, month }) {
           footer={[<button class="btn" onClick={() => setF(null)}>Cancel</button>, <button class="btn primary" disabled={busy || !f.title.trim()} onClick={save}>{busy ? 'Filing…' : 'File report'}</button>]}>
           <div class="form">
             <Field label="Title" full><input class="i" value={f.title} onInput={(e) => setF({ ...f, title: e.currentTarget.value })} placeholder="e.g. Safety Report - simulator fire drill" /></Field>
-            <Field label="Report date"><input class="i" type="date" value={f.date} max={today} onChange={(e) => setF({ ...f, date: e.currentTarget.value })} /></Field>
+            <Field label="Report date"><input class="i" type="date" value={f.date} max={monthEndIso()} onChange={(e) => setF({ ...f, date: e.currentTarget.value })} /></Field>
             <Field label="Notes" full><input class="i" value={f.notes} onInput={(e) => setF({ ...f, notes: e.currentTarget.value })} /></Field>
           </div>
         </Modal>
@@ -278,12 +285,12 @@ function ChecklistTab({ sim, codes, form, title, year, month, setMonth, yd, relo
   const tasks = yd.tasks.filter((t) => codes.includes(t.code));
   const mt = tasks.filter((t) => t.month === month);
   const noSess = yd.no_sessions.map((f) => f.month);
-  const scanItems = mt.filter((t) => t.status !== 'na' && !t.record_id && t.window_start <= today);
+  const scanItems = mt.filter((t) => t.status !== 'na' && !t.record_id && t.window_start <= monthEndIso());
   return (
     <div>
       <div class="tabhead">
         <div><h2 style={{ margin: 0 }}>{title}</h2><p class="small muted" style={{ margin: '2px 0 0' }}>{form} · filled in by hand. Tick it when done; upload the signed scan now or later. It turns green when done.</p></div>
-        {scanItems.length > 1 && <button class="btn primary" onClick={() => setBulk(true)}>Upload the month's scans (one PDF)…</button>}
+        {mt.length > 0 && <button class="btn primary" disabled={!scanItems.length} title={scanItems.length ? '' : 'Every item this month already has its scan (use Replace scan on an item to change one)'} onClick={() => setBulk(true)}>Upload the month's scans (one PDF)…</button>}
       </div>
       {bulk && <BulkScan items={scanItems} title={`${title}, ${monthName(month)}`} onClose={() => setBulk(false)} onDone={reload} />}
       <YearStrip tasks={tasks} year={year} month={month} onMonth={setMonth} today={today} start={yd.programme_start} noSess={session ? noSess : []} />

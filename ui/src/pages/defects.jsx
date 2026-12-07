@@ -195,7 +195,7 @@ export default function Defects({ params = {}, embedded, sim: simProp, month, on
       {embedded && month && simRow && (
         <>
           <div class="tabhead" style={{ marginTop: 22 }}>
-            <div><h3 style={{ margin: 0 }}>Master Defect Register (F08A) · {monthName(month)}</h3><p class="small muted" style={{ margin: '2px 0 0' }}>Issue it every month, even with no defects.</p></div>
+            <div><h3 style={{ margin: 0 }}>Master Defect Register (F08A) · {monthName(month)}</h3><p class="small muted" style={{ margin: '2px 0 0' }}>Issue it every month. It lists every defect ever raised on this simulator up to the end of the month (closed ones with their closing date), so it stays the complete master register.</p></div>
             <button class="btn primary" onClick={() => setReg(true)}>Generate F08A</button>
           </div>
           <FormRecords key={`f08a-${month}-${regKey}`} sim={sim} month={month} rtype="F08A" onChanged={onChanged} />

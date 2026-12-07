@@ -30,6 +30,7 @@ impl App {
             "hours_summary" => self.hours_summary(a),
             "doc_group_rename" => self.doc_group_rename(a),
             "hours_year" => self.hours_year(a),
+            "records_reorganise" => self.records_reorganise(a),
             _ => Err(format!("Unknown command: {cmd}")),
         }
     }
@@ -103,6 +104,82 @@ impl App {
             out.push(json!({"sim": id, "short": sm["short"], "months": months}));
         }
         Ok(json!({"year": year, "sims": out}))
+    }
+
+    /// Moves monthly records filed under an older folder layout into the current one
+    /// (Hand_Filled_Forms / Monthly_Reports inside each month). Each file is checked against
+    /// its fingerprint before and after the move; nothing is copied or deleted.
+    fn records_reorganise(&mut self, a: &Value) -> R<Value> {
+        let dry = crate::bo(a, "dry_run");
+        const MONTHLY: [&str; 10] = ["F01", "F02", "F03", "F04", "F06", "SUBJ", "F07", "F08A", "F09", "FLOG"];
+        let recs = query(self.db()?, "SELECT id, sim_id, rtype, activity_date, period, rel_path, sha256 FROM records WHERE sim_id IS NOT NULL", &[])?;
+        let mut plan = vec![];
+        for r in recs {
+            let rtype = vstr(&r, "rtype");
+            if !MONTHLY.contains(&rtype.as_str()) {
+                continue;
+            }
+            let sim = vstr(&r, "sim_id");
+            let Ok(d) = parse(&vstr(&r, "activity_date")) else { continue };
+            let want = self.record_dir_pub(&sim, &rtype, d, &vstr(&r, "period"))?;
+            let src = self.abs(&vstr(&r, "rel_path"))?;
+            if src.parent() == Some(want.as_path()) {
+                continue;
+            }
+            plan.push((r, src, want));
+        }
+        if dry {
+            return Ok(json!({"to_move": plan.len(), "files": plan.iter().map(|(r, s, w)| json!({"id": r["id"], "from": s.to_string_lossy(), "to": w.to_string_lossy()})).collect::<Vec<_>>()}));
+        }
+        let mut moved = 0;
+        let mut problems = vec![];
+        for (r, src, want) in plan {
+            let id = r["id"].as_i64().unwrap_or(0);
+            if !src.is_file() {
+                problems.push(format!("{}: file not found", format!("R{id:06}")));
+                continue;
+            }
+            match crate::vault::sha256_file(&src) {
+                Ok((sha, _)) if sha == vstr(&r, "sha256") => {}
+                _ => {
+                    problems.push(format!("{}: file does not match its fingerprint, left where it is", format!("R{id:06}")));
+                    continue;
+                }
+            }
+            let dest = want.join(src.file_name().unwrap_or_default());
+            if dest.exists() {
+                problems.push(format!("{}: a file with the same name is already in the new folder", format!("R{id:06}")));
+                continue;
+            }
+            std::fs::create_dir_all(&want).map_err(e)?;
+            if let Err(x) = std::fs::rename(&src, &dest) {
+                problems.push(format!("{}: could not move ({x})", format!("R{id:06}")));
+                continue;
+            }
+            let (sha2, _) = crate::vault::sha256_file(&dest)?;
+            if sha2 != vstr(&r, "sha256") {
+                let _ = std::fs::rename(&dest, &src);
+                problems.push(format!("{}: check after moving failed, moved back", format!("R{id:06}")));
+                continue;
+            }
+            let old_rel = vstr(&r, "rel_path");
+            let new_rel = self.rel(&dest)?;
+            self.tx(|app| {
+                app.db()?
+                    .execute("INSERT INTO record_moves(record_id,from_rel,to_rel,sha256,moved_by,moved_at) VALUES(?1,?2,?3,?4,?5,?6)", params![id, old_rel, new_rel, sha2, app.uname(), dates::now_ts()])
+                    .map_err(e)?;
+                app.db()?.execute("UPDATE records SET rel_path=?1 WHERE id=?2", params![new_rel, id]).map_err(e)?;
+                app.db()?.execute("UPDATE record_files SET rel_path=?1 WHERE record_id=?2 AND rel_path=?3", params![new_rel, id, old_rel]).map_err(e)?;
+                app.log("record_moved", "record", &id.to_string(), json!({"from": old_rel, "to": new_rel, "sha256": sha2, "reason": "Folder layout: hand-filled forms and monthly reports in their own month folders"}))?;
+                Ok(())
+            })?;
+            moved += 1;
+            // Tidy: an old month folder left empty is removed (only if empty)
+            if let Some(p) = src.parent() {
+                let _ = std::fs::remove_dir(p);
+            }
+        }
+        Ok(json!({"moved": moved, "problems": problems}))
     }
 
     /// Renames a library group (every document in it); each change is in the audit trail.
@@ -258,8 +335,8 @@ impl App {
         let t = query_one(self.db()?, "SELECT * FROM tasks WHERE id=?1", &[&id])?.ok_or("Checklist item not found")?;
         let date = s(a, "date")?;
         let d = parse(&date)?;
-        if d > dates::today() {
-            return Err("The date the work was done cannot be in the future".into());
+        if d > dates::latest_entry_date() {
+            return Err("The date the work was done cannot be after the end of this month".into());
         }
         let sim = vstr(&t, "sim_id");
         let note = so(a, "note");
@@ -294,8 +371,8 @@ impl App {
             None => ymd(dates::today()),
         };
         let d = parse(&date)?;
-        if d > dates::today() {
-            return Err("The date cannot be in the future".into());
+        if d > dates::latest_entry_date() {
+            return Err("The date cannot be after the end of this month".into());
         }
         let src = PathBuf::from(s(a, "path")?);
         let title = vstr(&t, "title");

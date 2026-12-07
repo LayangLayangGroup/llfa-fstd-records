@@ -161,6 +161,10 @@ impl App {
         Ok(p)
     }
 
+    pub fn record_dir_pub(&self, sim: &str, rtype: &str, date: NaiveDate, period: &str) -> R<PathBuf> {
+        self.record_dir(Some(sim), rtype, date, period, None)
+    }
+
     fn insert_record(&self, nr: &NewRec, id: i64, rel_path: &str, sha: &str, size: u64) -> R<i64> {
         let now = dates::now_ts();
         self.db()?
@@ -269,8 +273,8 @@ impl App {
         let t = catalog::rtype(&rtype).ok_or("Unknown record type")?;
         let date = s(a, "date")?;
         let d = parse(&date)?;
-        if d > dates::today() + chrono::Duration::days(1) {
-            return Err("The activity date is in the future".into());
+        if d > dates::latest_entry_date() {
+            return Err("The activity date cannot be after the end of this month".into());
         }
         let paths: Vec<String> = match a.get("paths").and_then(|v| v.as_array()) {
             Some(arr) => arr.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect(),
@@ -773,11 +777,21 @@ impl App {
         let month = s(a, "month")?;
         let (y, m) = parse_month(&month)?;
         let (first, last) = (ymd(first_of(y, m)), ymd(last_of(y, m)));
-        let rows = query(
+        // A master register: every defect raised up to the end of the month, with its status as it
+        // stood at month end (a defect closed later shows as open on this month's register).
+        let _ = &first;
+        let mut rows = query(
             self.db()?,
-            "SELECT * FROM defects WHERE (?1='' OR sim_id=?1) AND substr(raised_at,1,10)<=?2 AND (status<>'C' OR COALESCE(closed_date,'')>=?3) ORDER BY year, seq",
-            &[&sim, &last, &first],
+            "SELECT * FROM defects WHERE (?1='' OR sim_id=?1) AND substr(raised_at,1,10)<=?2 ORDER BY year, seq",
+            &[&sim, &last],
         )?;
+        for d in rows.iter_mut() {
+            let cd = vstr(d, "closed_date");
+            if vstr(d, "status") == "C" && (cd.is_empty() || cd.as_str() > last.as_str()) {
+                d["status"] = json!("O");
+                d["closed_date"] = Value::Null;
+            }
+        }
         let opened = rows.iter().filter(|d| vstr(d, "raised_at").get(0..7) == Some(month.as_str())).count();
         let closed = rows.iter().filter(|d| vstr(d, "closed_date").get(0..7) == Some(month.as_str())).count();
         let carried = rows.iter().filter(|d| vstr(d, "status") != "C").count();
@@ -1623,12 +1637,29 @@ impl App {
             let overdue: i64 = db.query_row("SELECT COUNT(*) FROM tasks WHERE sim_id=?1 AND status='open' AND due_date<?2", params![id, tk], |r| r.get(0)).map_err(e)?;
             let airac_ok: i64 = db.query_row("SELECT COUNT(*) FROM airac_updates WHERE sim_id=?1 AND cycle=?2", params![id, cur_airac], |r| r.get(0)).map_err(e)?;
             let last_qtg = query_one(db, "SELECT id, title, activity_date, linked_id FROM records WHERE sim_id=?1 AND rtype='QTG' AND status<>'void' ORDER BY activity_date DESC LIMIT 1", &[&id])?;
-            let rel = query_one(db, "SELECT * FROM reliability WHERE sim_id=?1 AND month IN (?2, ?3) ORDER BY month DESC LIMIT 1", &[&id, &month, &prev])?;
+            let _ = &prev;
+            // Latest F07 on file (not only this or last month), and the last three for a trend
+            let rels = query(db, "SELECT * FROM reliability WHERE sim_id=?1 AND month<=?2 ORDER BY month DESC LIMIT 3", &[&id, &month])?;
+            let rel = rels.first().cloned();
+            let tas: Vec<f64> = rels.iter().filter_map(|r| {
+                let sc = r["scheduled_h"].as_f64()?;
+                if sc <= 0.0 { return None; }
+                Some((sc - r["downtime_h"].as_f64().unwrap_or(0.0)) / sc * 100.0)
+            }).collect();
+            let ta3 = if tas.is_empty() { Value::Null } else { json!(tas.iter().sum::<f64>() / tas.len() as f64) };
+            let last_airac = query_one(db, "SELECT cycle, installed_on FROM airac_updates WHERE sim_id=?1 ORDER BY effective DESC, installed_on DESC LIMIT 1", &[&id])?;
+            let next_qtg = query_one(db, "SELECT title, due_date, window_start FROM tasks WHERE sim_id=?1 AND code='QTG' AND status='open' ORDER BY due_date LIMIT 1", &[&id])?;
+            let mqtg = query_one(db, "SELECT id, title, activity_date FROM records WHERE sim_id=?1 AND rtype='MQTG' AND status<>'void' ORDER BY id DESC LIMIT 1", &[&id])?;
+            let coming = query(db, "SELECT title, code, due_date, month FROM tasks WHERE sim_id=?1 AND status='open' AND due_date>=?2 AND code<>'WEEKLY' ORDER BY due_date LIMIT 4", &[&id, &tk])?;
+            let defects_year: i64 = db.query_row("SELECT COUNT(*) FROM defects WHERE sim_id=?1 AND substr(raised_at,1,4)=?2", params![id, &tk[0..4]], |r| r.get(0)).map_err(e)?;
+            let done_year: i64 = db.query_row("SELECT COUNT(*) FROM tasks WHERE sim_id=?1 AND status<>'open' AND substr(month,1,4)=?2", params![id, &tk[0..4]], |r| r.get(0)).map_err(e)?;
+            let due_year: i64 = db.query_row("SELECT COUNT(*) FROM tasks WHERE sim_id=?1 AND substr(month,1,4)=?2 AND due_date<?3", params![id, &tk[0..4], tk], |r| r.get(0)).map_err(e)?;
             sims.push(json!({
                 "sim": sim, "days_left": days_left, "service": service, "open_defects": open,
                 "month_total": tasks.len(), "month_done": done, "overdue": overdue,
-                "airac_current": cur_airac, "airac_installed": airac_ok > 0,
-                "last_qtg": last_qtg, "reliability": rel,
+                "airac_current": cur_airac, "airac_installed": airac_ok > 0, "last_airac": last_airac,
+                "last_qtg": last_qtg, "next_qtg": next_qtg, "mqtg": mqtg, "reliability": rel, "ta3": ta3, "coming": coming,
+                "defects_year": defects_year, "compliance_year": if due_year > 0 { json!(done_year as f64 / due_year as f64 * 100.0) } else { Value::Null },
             }));
         }
         let (seq, hash) = crate::audit::head(db)?;
@@ -1638,7 +1669,9 @@ impl App {
             "last_backup": query_one(db, "SELECT * FROM backups WHERE ok=1 ORDER BY id DESC LIMIT 1", &[])?,
             "last_integrity": query_one(db, "SELECT * FROM integrity_runs ORDER BY id DESC LIMIT 1", &[])?,
             "seal": {"seq": seq, "hash": hash},
-            "airac": {"cycle": cur_airac, "effective": ymd(airac_effective_on(t))},
+            "airac": {"cycle": cur_airac, "effective": ymd(airac_effective_on(t)), "next": airac_id(airac_effective_on(t) + chrono::Duration::days(28)), "next_effective": ymd(airac_effective_on(t) + chrono::Duration::days(28))},
+            "recent": query(db, "SELECT seq, ts, user, action, entity, entity_id, detail FROM events ORDER BY seq DESC LIMIT 8", &[])?,
+            "reviews_due": query(db, "SELECT id, title, review_due FROM documents WHERE status='current' AND review_due IS NOT NULL AND review_due<>'' AND review_due<=?1 ORDER BY review_due LIMIT 5", &[&ymd(t + chrono::Duration::days(60))])?,
         }))
     }
 

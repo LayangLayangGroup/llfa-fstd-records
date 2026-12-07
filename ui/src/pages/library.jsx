@@ -364,10 +364,14 @@ export default function Library() {
         <div class="tools">{untidy > 0 && <button class="btn" onClick={() => setTidyOpen(true)}>Tidy up names ({untidy})…</button>} <button class="btn" onClick={() => setImp(true)}>Import a CSV list…</button> <button class="btn" onClick={() => setFolder(true)}>Import a folder…</button> <button class="btn primary" onClick={() => setAdd({})}>Add document</button></div>
       </div>
       <Err msg={error} />
-      <div class="row" style={{ marginBottom: 12 }}>
-        <div class="seg wrap"><button class={grp === '' ? 'on' : ''} onClick={() => setGrp('')}>All</button>{groups.map((g) => <button class={grp === g ? 'on' : ''} onClick={() => setGrp(g)}>{g}</button>)}</div>
-        <label class="f check"><input type="checkbox" checked={showOld} onChange={(e) => setShowOld(e.currentTarget.checked)} /><span>Show superseded and removed</span></label>
-      </div>
+      <div class="libgrid">
+      <nav class="libnav" aria-label="Library groups">
+        <button class={grp === '' ? 'on' : ''} onClick={() => setGrp('')}><span>All documents</span><b>{all.length}</b></button>
+        {groups.map((g) => <button class={grp === g ? 'on' : ''} onClick={() => setGrp(g)}><span>{g}</span><b>{all.filter((d) => groupOf(d) === g).length}</b></button>)}
+        <label class="f check" style={{ marginTop: 10 }}><input type="checkbox" checked={showOld} onChange={(e) => setShowOld(e.currentTarget.checked)} /><span>Show superseded and removed</span></label>
+        <p class="tiny muted" style={{ margin: '10px 4px 0' }}>Form masters (F01-F09, F08A, subjective test) are in Settings › Forms & signatures.</p>
+      </nav>
+      <div class="libmain">
       {all.length === 0 && data && (
         <div class="empty-state sheet pad">
           <h3 style={{ marginTop: 0 }}>The library is empty</h3>
@@ -380,19 +384,27 @@ export default function Library() {
         if (!list.length) return null;
         return (
           <section style={{ marginBottom: 18 }}>
-            <h3 style={{ margin: '6px 0 8px' }}>{g} <span class="small muted">{list.length}</span> {rawGroup(g) && <button class="btn ghost sm" onClick={() => setRen(rawGroup(g))}>Rename group</button>}</h3>
+            <div class="libhead"><h3>{g} <span class="small muted">{list.length} document{list.length === 1 ? '' : 's'}</span></h3>{rawGroup(g) && <button class="btn ghost sm" onClick={() => setRen(rawGroup(g))}>Rename group</button>}</div>
             <div class="tablewrap">
               <table class="log libtable">
-                <thead><tr><th class="doccol">Document</th><th class="numcol">Number</th><th>Issue / Rev</th><th>Effective</th><th>Review due</th><th>Applies to</th><th>Status</th><th /></tr></thead>
+                <thead><tr><th class="doccol">Document</th><th class="numcol">Number</th><th>Issue / Rev</th><th>Dates</th><th>Applies to</th><th>Status</th><th /></tr></thead>
                 <tbody>
                   {list.map((d) => (
                     <tr>
                       <td><button class="btn ghost sm doclink" onClick={() => openRecord(d.record_id, toast)}>{d.title}</button>{d.notes && <div class="small muted">{d.notes}</div>}{d.status === 'removed' && d.removed_reason && <div class="small muted">Removed: {d.removed_reason}</div>}</td>
-                      <td class="small wrapcell">{d.doc_no}</td><td class="small nowrap">{d.issue || '-'} / {d.revision || '-'}</td><td class="small nowrap">{dmy(d.effective)}</td>
-                      <td class="small nowrap">{d.review_due ? (d.review_due < todayIso() ? <Pill kind="warn">{dmy(d.review_due)}</Pill> : dmy(d.review_due)) : ''}</td>
+                      <td class="small wrapcell">{d.doc_no}</td><td class="small nowrap">{d.issue || '-'} / {d.revision || '-'}</td><td class="small nowrap">{d.effective && <div>Effective {dmy(d.effective)}</div>}{d.review_due && <div>Review {d.review_due < todayIso() ? <Pill kind="warn">{dmy(d.review_due)}</Pill> : dmy(d.review_due)}</div>}</td>
                       <td class="small nowrap" title={d.applies_to}>{d.applies_to === 'ALL' ? 'All' : d.applies_to.split('-')[0]}</td>
                       <td><Pill kind={STATUS[d.status]?.[0]}>{STATUS[d.status]?.[1]}</Pill></td>
-                      <td class="right nowrap">{!['superseded', 'removed'].includes(d.status) && <><button class="btn sm" onClick={() => setAdd({ base: d })}>New revision</button> <button class="btn ghost sm" onClick={() => setFix(d)}>Correct / remove</button> <button class="btn ghost sm" onClick={() => setSt(d)}>Status</button></>}</td>
+                      <td class="right nowrap">{!['superseded', 'removed'].includes(d.status) && (
+                        <details class="menu">
+                          <summary class="btn sm">Manage</summary>
+                          <div class="menu-pop" onClick={(e) => e.currentTarget.parentElement.removeAttribute('open')}>
+                            <button onClick={() => setAdd({ base: d })}>New revision…</button>
+                            <button onClick={() => setFix(d)}>Correct or remove…</button>
+                            <button onClick={() => setSt(d)}>Change status…</button>
+                          </div>
+                        </details>
+                      )}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -401,7 +413,8 @@ export default function Library() {
           </section>
         );
       })}
-      <p class="small muted" style={{ marginTop: 14 }}>Form masters (F01-F09, F08A, subjective test) are kept in Settings › Forms & signatures.</p>
+      </div>
+      </div>
       {add && meta.data && <AddDoc cats={cats} sims={sims} base={add.base} groups={groups} preset={grp ? { category: 'OTHER', grp } : undefined} onClose={() => setAdd(null)} onDone={reload} />}
       {fix && <DocFix doc={fix} sims={sims} onClose={() => setFix(null)} onDone={reload} />}
       {imp && <ImportList onClose={() => setImp(false)} onDone={reload} />}

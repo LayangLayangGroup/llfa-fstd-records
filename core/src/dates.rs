@@ -2,6 +2,13 @@
 
 use chrono::{Datelike, Duration, Local, NaiveDate, Weekday};
 
+/// The latest date a record may carry: the end of the current month. Work planned for later
+/// this month can be entered ahead; the audit trail keeps the real entry time.
+pub fn latest_entry_date() -> NaiveDate {
+    let t = today();
+    last_of(t.year(), t.month())
+}
+
 pub fn today() -> NaiveDate {
     Local::now().date_naive()
 }
@@ -170,6 +177,25 @@ mod tests {
         assert_eq!(two(2026, 10), 2);
         assert_eq!(two(2027, 9), 2);
         assert_eq!(two(2028, 8), 2);
+    }
+    #[test]
+    fn airac_long_term() {
+        // 2026 to 2060: cycles every 28 days, numbered 01.. within each year, and each id maps back
+        let mut d = parse("2026-01-22").unwrap();
+        let mut last_year = 2026;
+        let mut n = 1;
+        while d.year() <= 2060 {
+            if d.year() != last_year {
+                last_year = d.year();
+                n = 1;
+            }
+            let id = airac_id(d);
+            assert_eq!(id, format!("{:02}{:02}", d.year() % 100, n), "{d}");
+            assert_eq!(airac_by_id(&id), Some(d), "{id}");
+            assert_eq!(airac_effective_on(d + Duration::days(27)), d);
+            d += Duration::days(28);
+            n += 1;
+        }
     }
     #[test]
     fn airac_known_cycles() {

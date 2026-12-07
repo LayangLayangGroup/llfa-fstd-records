@@ -226,7 +226,7 @@ fn tick_scan_no_sessions_and_reports() {
     assert!(tasks.iter().all(|t| t["month"].as_str().unwrap() >= "2026-10"), "nothing before the programme start");
     let wk = tasks.iter().find(|t| t["code"] == "WEEKLY" && t["month"] == "2026-11").unwrap()["id"].as_i64().unwrap();
     // Tick without a scan, then attach the scan later.
-    assert!(err(&mut app, "task_tick", json!({"id": wk, "date": "2099-01-01"})).contains("future"));
+    assert!(err(&mut app, "task_tick", json!({"id": wk, "date": "2099-01-01"})).contains("end of this month"));
     ok(&mut app, "task_tick", json!({"id": wk, "date": "2026-11-02", "f09": {"work": "Weekly Check"}}));
     let lines = ok(&mut app, "activities_list", json!({"sim": sim, "month": "2026-11"}));
     assert_eq!(lines.as_array().unwrap().len(), 1);
@@ -346,6 +346,17 @@ fn split_by_simulator_and_handover() {
     assert_eq!(st["uses_password"], false);
     assert!(drive5.join(s5).join("04_QTG").is_dir() && !drive5.join(s4).exists());
     assert!(drive4.join(s4).join("04_QTG").is_dir() && !drive4.join(s5).exists());
+    // A third simulator added later lives in the TRC5000 Drive and survives a restart
+    assert!(err(&mut app, "sim_add", json!({"id": "R44-SIM-01", "short": "HEL"})).contains("Google Drive"));
+    ok(&mut app, "sim_add", json!({"id": "r44-sim-01", "short": "HEL", "host": s5, "qualification": "FNPT II", "valid_until": "2028-06-30"}));
+    assert!(drive5.join("R44-SIM-01").join("02_Monthly_Records").is_dir());
+    let y3 = ok(&mut app, "tasks_year", json!({"sim": "R44-SIM-01", "year": 2026}));
+    assert!(!y3["tasks"].as_array().unwrap().is_empty());
+    {
+        let app2 = App::new(tmp.path().join("cfg_laptop1"));
+        assert_eq!(app2.sim_dir("R44-SIM-01").unwrap(), drive5.join("R44-SIM-01"));
+    }
+    assert_eq!(ok(&mut app, "hours_summary", json!({})).as_array().unwrap().len(), 3);
     // A department document goes to the Department folder in both Drives.
     let f = tmp.path().join("cad1003.pdf");
     fs::write(&f, "%PDF-1.4 cad").unwrap();
@@ -476,6 +487,42 @@ fn hours_log_and_reopen_drops_f09_line() {
     assert_eq!(n(&app), 0);
     for code in ["F04", "F06", "FLOG"] {
         assert!(y["tasks"].as_array().unwrap().iter().any(|t| t["code"] == code && t["month"] == "2026-10"), "{code} task for Oct");
+    }
+    // hand-filled scans go to the month's Hand_Filled_Forms folder; older layout is moved there
+    let scan = tmp.path().join("weekly.pdf");
+    fs::write(&scan, b"%PDF-1.4 test scan").unwrap();
+    let t2 = y["tasks"].as_array().unwrap().iter().find(|t| t["code"] == "WEEKLY" && t["month"] == "2026-08").unwrap().clone();
+    let r = ok(&mut app, "task_attach_scan", json!({"id": t2["id"], "path": scan.to_string_lossy(), "date": "2026-08-05"}));
+    let rid = r["record_id"].as_i64().unwrap();
+    let rel: String = app.db.as_ref().unwrap().query_row("SELECT rel_path FROM records WHERE id=?1", [rid], |r| r.get(0)).unwrap();
+    assert!(rel.replace('\\', "/").contains("02_Monthly_Records/2026/2026-08_August/Hand_Filled_Forms/"), "{rel}");
+    let abs_new = app.abs(&rel).unwrap();
+    let old_dir = abs_new.parent().unwrap().parent().unwrap().to_path_buf();
+    let old = old_dir.join(abs_new.file_name().unwrap());
+    fs::rename(&abs_new, &old).unwrap();
+    let old_rel = app.rel(&old).unwrap();
+    // a plain path change is refused by the database; the test stages the old layout through the move log
+    assert!(app.db.as_ref().unwrap().execute("UPDATE records SET rel_path=?1 WHERE id=?2", rusqlite::params![old_rel, rid]).is_err());
+    let sha: String = app.db.as_ref().unwrap().query_row("SELECT sha256 FROM records WHERE id=?1", [rid], |r| r.get(0)).unwrap();
+    app.db.as_ref().unwrap().execute("INSERT INTO record_moves(record_id,from_rel,to_rel,sha256,moved_at) VALUES(?1,?2,?3,?4,'t')", rusqlite::params![rid, rel, old_rel, sha]).unwrap();
+    app.db.as_ref().unwrap().execute("UPDATE records SET rel_path=?1 WHERE id=?2", rusqlite::params![old_rel, rid]).unwrap();
+    assert_eq!(ok(&mut app, "records_reorganise", json!({"dry_run": true}))["to_move"], 1);
+    let m = ok(&mut app, "records_reorganise", json!({}));
+    assert_eq!(m["moved"], 1, "{m}");
+    assert!(abs_new.is_file() && !old.exists());
+    // dates up to the end of the current month are accepted, later ones are not
+    let far = dates::ymd(dates::latest_entry_date() + chrono::Duration::days(1));
+    assert!(err(&mut app, "task_tick", json!({"id": t2["id"], "date": far})).contains("end of this month"));
+    // the checklist keeps working years ahead
+    // (items are made month by month as time passes; here the months are made directly)
+    for yr in [2030, 2040] {
+        for m in 1..=12 {
+            app.ensure_tasks(sim, &format!("{yr}-{m:02}")).unwrap();
+        }
+        let n = |code: &str| -> i64 { app.db.as_ref().unwrap().query_row("SELECT COUNT(*) FROM tasks WHERE sim_id=?1 AND code=?2 AND month LIKE ?3", rusqlite::params![sim, code, format!("{yr}-%")], |r| r.get(0)).unwrap() };
+        assert!(n("WEEKLY") >= 52, "{yr}");
+        assert!(n("AIRAC") >= 13, "{yr}");
+        assert_eq!(n("QTG"), 4, "{yr}");
     }
     let ai = ok(&mut app, "airac_info", json!({}));
     assert!(ai["cycles"].as_array().unwrap().iter().any(|c| c["cycle"] == "2606"));
