@@ -150,7 +150,8 @@ impl App {
         let mut p = match sim {
             Some(sim) => {
                 let t = catalog::rtype(rtype).ok_or_else(|| format!("Unknown record type {rtype}"))?;
-                let folder = t.folder.replace("{Y}", &date.year().to_string()).replace("{M}", &month_folder(period));
+                let qy = parse_month(period).map(|(y, _)| format!("{y}-{:02}", (y + 1) % 100)).unwrap_or_else(|_| date.year().to_string());
+                let folder = t.folder.replace("{Y}", &date.year().to_string()).replace("{M}", &month_folder(period)).replace("{QY}", &qy);
                 vault::abs(&self.sim_dir(sim)?, &folder)
             }
             None => self.dept()?.join("01_Organisation").join("Other_Documents"),
@@ -339,11 +340,21 @@ impl App {
         let linked_id = so(a, "linked_id");
         self.tx(|app| {
             // Earlier unsigned versions of the same form are superseded (kept on file).
-            let prev = query(
-                app.db()?,
-                "SELECT id FROM records WHERE sim_id=?1 AND rtype=?2 AND period=?3 AND kind='generated' AND status IN ('draft','e_signed') AND signed_copy IS NULL AND COALESCE(linked_id,'')=?4",
-                &[&sim, &rtype, &period, &linked_id.clone().unwrap_or_default()],
-            )?;
+            // The F08A is one living register per qualification year: each new revision
+            // supersedes every earlier one for that year, signed or not.
+            let prev = if rtype == "F08A" {
+                query(
+                    app.db()?,
+                    "SELECT id, signed_copy FROM records WHERE sim_id=?1 AND rtype='F08A' AND period=?2 AND kind='generated' AND status NOT IN ('void','superseded') ORDER BY id DESC",
+                    &[&sim, &period],
+                )?
+            } else {
+                query(
+                    app.db()?,
+                    "SELECT id, signed_copy FROM records WHERE sim_id=?1 AND rtype=?2 AND period=?3 AND kind='generated' AND status IN ('draft','e_signed') AND signed_copy IS NULL AND COALESCE(linked_id,'')=?4",
+                    &[&sim, &rtype, &period, &linked_id.clone().unwrap_or_default()],
+                )?
+            };
             let nr = NewRec {
                 sim: Some(sim.clone()),
                 rtype: rtype.clone(),
@@ -367,6 +378,10 @@ impl App {
                 let pid = p["id"].as_i64().unwrap();
                 app.db()?.execute("UPDATE records SET status='superseded', superseded_by=?1 WHERE id=?2", params![id, pid]).map_err(e)?;
                 app.log("record_superseded", "record", &pid.to_string(), json!({"by": id}))?;
+                if let Some(sc) = p["signed_copy"].as_i64() {
+                    app.db()?.execute("UPDATE records SET status='superseded', superseded_by=?1 WHERE id=?2 AND status NOT IN ('void','superseded')", params![id, sc]).map_err(e)?;
+                    app.log("record_superseded", "record", &sc.to_string(), json!({"by": id}))?;
+                }
             }
             let mut done = vec![];
             if status == "official" && ["F07", "F08A", "F09"].contains(&rtype.as_str()) {
@@ -654,7 +669,7 @@ impl App {
         let rows = query(
             self.db()?,
             "SELECT d.*, (SELECT id FROM records r WHERE r.rtype='F08' AND r.linked_id=d.id AND r.status NOT IN ('void','superseded') AND r.kind='upload' ORDER BY id DESC LIMIT 1) AS signed_record
-             FROM defects d WHERE (?1='' OR sim_id=?1) AND (?2='all' OR (?2='open' AND status IN ('O','D')) OR status=?2) ORDER BY year DESC, seq DESC",
+             FROM defects d WHERE (?1='' OR sim_id=?1) AND (?2='all' OR (?2='open' AND status IN ('O','D')) OR status=?2) ORDER BY substr(raised_at,1,10) DESC, created_at DESC, id DESC",
             &[&sim, &status],
         )?;
         Ok(json!(rows))
@@ -682,10 +697,26 @@ impl App {
             return Err("Impact must be G (grounded), L (usable with limitation) or N (no impact)".into());
         }
         let desc = s(a, "description")?;
-        let year = rd.year();
+        let (qy, from, to) = self.qyear_of(&sim, rd)?;
+        let prefix = self.defect_prefix(&sim)?;
         self.tx(|app| {
-            let seq: i64 = app.db()?.query_row("SELECT COALESCE(MAX(seq),0)+1 FROM defects WHERE year=?1", [year], |r| r.get(0)).map_err(e)?;
-            let id = format!("D-{year}-{seq:03}");
+            // Each simulator numbers its own defects, restarting at 001 each qualification year.
+            // Earlier defects (old D-YYYY-NNN IDs) keep their IDs and count towards the sequence.
+            let n: i64 = app
+                .db()?
+                .query_row(
+                    "SELECT COUNT(*) FROM defects WHERE sim_id=?1 AND substr(raised_at,1,10)>=?2 AND substr(raised_at,1,10)<=?3",
+                    params![sim, ymd(from), ymd(to)],
+                    |r| r.get(0),
+                )
+                .map_err(e)?;
+            let mut seq = n + 1;
+            let mut id = format!("{prefix}-{qy}-{seq:03}");
+            while app.db()?.query_row("SELECT COUNT(*) FROM defects WHERE id=?1", [&id], |r| r.get::<_, i64>(0)).map_err(e)? > 0 {
+                seq += 1;
+                id = format!("{prefix}-{qy}-{seq:03}");
+            }
+            let year = qy;
             app.db()?
                 .execute(
                     "INSERT INTO defects(id,year,seq,sim_id,raised_at,reported_by,source,severity,description,system,impact,caam_required,status,created_by,created_at,updated_at)
@@ -771,33 +802,76 @@ impl App {
         })
     }
 
-    /// Data for the F08A register for one month.
+    /// Qualification year that contains `d` for one simulator: (start year, first day, last day).
+    /// With the year starting 1 June, 2026 = 01 Jun 2026 to 31 May 2027.
+    pub fn qyear_of(&self, sim: &str, d: NaiveDate) -> R<(i32, NaiveDate, NaiveDate)> {
+        let qys: String = self
+            .db()?
+            .query_row("SELECT COALESCE(NULLIF(qyear_start,''),'01-01') FROM sims WHERE id=?1", [sim], |r| r.get(0))
+            .optional()
+            .map_err(e)?
+            .ok_or("Unknown simulator")?;
+        let mut it = qys.split('-').filter_map(|x| x.trim().parse::<u32>().ok());
+        let (m, dd) = (it.next().unwrap_or(1).clamp(1, 12), it.next().unwrap_or(1).clamp(1, 28));
+        let start_in = |y: i32| NaiveDate::from_ymd_opt(y, m, dd).unwrap();
+        let y = if d >= start_in(d.year()) { d.year() } else { d.year() - 1 };
+        Ok((y, start_in(y), start_in(y + 1).pred_opt().unwrap()))
+    }
+
+    /// The simulator's defect ID prefix: its short name (MEP, SEP, ...).
+    fn defect_prefix(&self, sim: &str) -> R<String> {
+        let short: String = self.db()?.query_row("SELECT COALESCE(short,'') FROM sims WHERE id=?1", [sim], |r| r.get(0)).map_err(e)?;
+        let p: String = short.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_uppercase();
+        Ok(if p.is_empty() { "D".into() } else { p })
+    }
+
+    /// Data for one simulator's F08A Master Defect Register for one qualification year.
+    /// It lists every defect raised in that year, plus any raised earlier that was still open
+    /// when the year began, with status as at today (or the year end, for a past year).
     fn defect_register(&self, a: &Value) -> R<Value> {
-        let sim = so(a, "sim").unwrap_or_default();
-        let month = s(a, "month")?;
-        let (y, m) = parse_month(&month)?;
-        let (first, last) = (ymd(first_of(y, m)), ymd(last_of(y, m)));
-        // A master register: every defect raised up to the end of the month, with its status as it
-        // stood at month end (a defect closed later shows as open on this month's register).
-        let _ = &first;
+        let sim = s(a, "sim")?;
+        self.sim_exists(&sim)?;
+        let today = dates::today();
+        let qy = match (io(a, "year"), so(a, "date")) {
+            (Some(y), _) => y as i32,
+            (None, Some(d)) => self.qyear_of(&sim, parse(d.get(0..10).unwrap_or(&d))?)?.0,
+            _ => self.qyear_of(&sim, today)?.0,
+        };
+        let (_, first_day, _) = self.qyear_of(&sim, NaiveDate::from_ymd_opt(qy, 12, 31).unwrap_or(today))?;
+        let (qy, from, to) = self.qyear_of(&sim, first_day)?;
+        let (from_s, to_s) = (ymd(from), ymd(to));
+        let as_at = if today < to { today } else { to };
+        let as_at_s = ymd(as_at);
         let mut rows = query(
             self.db()?,
-            "SELECT * FROM defects WHERE (?1='' OR sim_id=?1) AND substr(raised_at,1,10)<=?2 ORDER BY year, seq",
-            &[&sim, &last],
+            "SELECT * FROM defects WHERE sim_id=?1 AND substr(raised_at,1,10)<=?3
+               AND (substr(raised_at,1,10)>=?2 OR status<>'C' OR COALESCE(closed_date,'')>=?2)
+             ORDER BY substr(raised_at,1,10), created_at, id",
+            &[&sim, &from_s, &as_at_s],
         )?;
         for d in rows.iter_mut() {
             let cd = vstr(d, "closed_date");
-            if vstr(d, "status") == "C" && (cd.is_empty() || cd.as_str() > last.as_str()) {
+            if vstr(d, "status") == "C" && (cd.is_empty() || cd.as_str() > as_at_s.as_str()) {
                 d["status"] = json!("O");
                 d["closed_date"] = Value::Null;
             }
+            d["carried_in"] = json!(vstr(d, "raised_at").get(0..10).unwrap_or("") < from_s.as_str());
         }
-        let opened = rows.iter().filter(|d| vstr(d, "raised_at").get(0..7) == Some(month.as_str())).count();
-        let closed = rows.iter().filter(|d| vstr(d, "closed_date").get(0..7) == Some(month.as_str())).count();
-        let carried = rows.iter().filter(|d| vstr(d, "status") != "C").count();
-        let downtime: f64 = rows.iter().filter(|d| vstr(d, "raised_at").get(0..7) == Some(month.as_str()) || vstr(d, "closed_date").get(0..7) == Some(month.as_str())).filter_map(|d| d["downtime_h"].as_f64()).sum();
-        let caam = rows.iter().filter(|d| d["caam_required"].as_i64() == Some(1) && vstr(d, "raised_at").get(0..7) == Some(month.as_str())).count();
-        Ok(json!({"defects": rows, "summary": {"opened": opened, "closed": closed, "carried": carried, "downtime_h": downtime, "caam": caam}}))
+        let in_year = |v: &str| !v.is_empty() && v >= from_s.as_str() && v <= as_at_s.as_str();
+        let opened = rows.iter().filter(|d| in_year(vstr(d, "raised_at").get(0..10).unwrap_or(""))).count();
+        let closed = rows.iter().filter(|d| in_year(&vstr(d, "closed_date"))).count();
+        let open_now = rows.iter().filter(|d| vstr(d, "status") != "C").count();
+        let carried_in = rows.iter().filter(|d| d["carried_in"] == json!(true)).count();
+        let downtime: f64 = rows.iter().filter(|d| in_year(&vstr(d, "closed_date"))).filter_map(|d| d["downtime_h"].as_f64()).sum::<f64>() + 0.0;
+        let caam = rows.iter().filter(|d| d["caam_required"].as_i64() == Some(1) && in_year(vstr(d, "raised_at").get(0..10).unwrap_or(""))).count();
+        let label = format!("{qy}/{:02}", (qy + 1) % 100);
+        Ok(json!({
+            "year": qy, "label": label, "from": from_s, "to": to_s, "as_at": as_at_s,
+            "period": format!("{}-{:02}", from.year(), from.month()),
+            "prefix": self.defect_prefix(&sim)?,
+            "defects": rows,
+            "summary": {"opened": opened, "closed": closed, "carried": open_now, "carried_in": carried_in, "downtime_h": downtime, "caam": caam}
+        }))
     }
 
     // ================= reliability =================
@@ -1938,7 +2012,7 @@ impl App {
         };
         let mut defects = vec![];
         for sim in &sims {
-            defects.extend(query(db, "SELECT * FROM defects WHERE sim_id=?1 AND substr(raised_at,1,10)<=?3 AND (status<>'C' OR COALESCE(closed_date,'')>=?2) ORDER BY year, seq", &[sim, &from, &to])?);
+            defects.extend(query(db, "SELECT * FROM defects WHERE sim_id=?1 AND substr(raised_at,1,10)<=?3 AND (status<>'C' OR COALESCE(closed_date,'')>=?2) ORDER BY substr(raised_at,1,10), created_at, id", &[sim, &from, &to])?);
         }
         let sim_rows = query(db, "SELECT * FROM sims ORDER BY sort", &[])?;
         let (seq, head) = crate::audit::head(db)?;

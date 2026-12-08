@@ -123,16 +123,41 @@ fn full_month_and_tamper_detection() {
     // Defect lifecycle with the CAAM-notification and close-out rules.
     let d = ok(&mut app, "defect_create", json!({"sim": sim, "raised_at": "2026-11-12T09:30", "reported_by": "Capt. Norzi Azman (CFI)", "source": "Flight Session", "severity": "M", "description": "Left PFD blank after start", "system": "Avionics / PFD", "impact": "L", "caam_required": true}));
     let did = d["id"].as_str().unwrap().to_string();
-    assert_eq!(did, "D-2026-001");
+    assert_eq!(did, "MEP-2026-001", "each simulator numbers its own defects");
     let r = err(&mut app, "defect_update", json!({"id": did, "status": "C", "fields": {"corrective": "Reseated DVI cable", "performed_by": "Mohamad Shakirin", "action_at": "2026-11-12T14:00", "back_in_service": "2026-11-12T15:00", "released_by": "Mohamad Shakirin", "downtime_h": 2.5, "released": true}}));
     assert!(r.contains("CAAM notification"), "{r}");
     ok(&mut app, "defect_update", json!({"id": did, "status": "C", "fields": {"caam_ref": "CAAM/FSTD/2026/11", "caam_date": "2026-11-12", "corrective": "Reseated DVI cable", "performed_by": "Mohamad Shakirin", "action_at": "2026-11-12T14:00", "back_in_service": "2026-11-12T15:00", "released_by": "Mohamad Shakirin", "downtime_h": "2.5", "released": true}}));
     assert!(err(&mut app, "defect_update", json!({"id": did, "fields": {"description": "edited"}})).contains("closed"));
     let d2 = ok(&mut app, "defect_create", json!({"sim": sim, "raised_at": "2026-12-01", "reported_by": "Shakirin", "severity": "m", "description": "IOS lamp", "impact": "N"}));
-    assert_eq!(d2["id"], "D-2026-002", "IDs are sequential and never reused");
-    let reg = ok(&mut app, "defect_register", json!({"sim": sim, "month": "2026-11"}));
-    assert_eq!(reg["summary"]["opened"], 1);
+    assert_eq!(d2["id"], "MEP-2026-002", "IDs are sequential and never reused");
+    let d4 = ok(&mut app, "defect_create", json!({"sim": "TRC4000-C172G-31", "raised_at": "2026-11-20", "reported_by": "Shakirin", "severity": "m", "description": "Parking brake", "impact": "N"}));
+    assert_eq!(d4["id"], "SEP-2026-001", "TRC4000 has its own sequence");
+    let d0 = ok(&mut app, "defect_create", json!({"sim": "TRC4000-C172G-31", "raised_at": "2026-05-20", "reported_by": "Shakirin", "severity": "m", "description": "Old fault", "impact": "N"}));
+    assert_eq!(d0["id"], "SEP-2025-001", "May 2026 belongs to qualification year 2025/26 (starts 1 June)");
+    // One register per simulator per qualification year (1 Jun 2026 - 31 May 2027).
+    let reg = ok(&mut app, "defect_register", json!({"sim": sim, "year": 2026}));
+    assert_eq!(reg["label"], "2026/27");
+    assert_eq!(reg["from"], "2026-06-01");
+    assert_eq!(reg["to"], "2027-05-31");
+    assert_eq!(reg["period"], "2026-06");
+    assert_eq!(reg["defects"].as_array().unwrap().len(), 2, "only TRC5000 defects");
+    assert_eq!(reg["summary"]["opened"], 2);
     assert_eq!(reg["summary"]["closed"], 1);
+    assert_eq!(reg["summary"]["carried"], 1);
+    let reg4 = ok(&mut app, "defect_register", json!({"sim": "TRC4000-C172G-31", "year": 2026}));
+    let ids4: Vec<&str> = reg4["defects"].as_array().unwrap().iter().map(|d| d["id"].as_str().unwrap()).collect();
+    assert_eq!(ids4, vec!["SEP-2025-001", "SEP-2026-001"], "an open defect from last year is carried into this year's register");
+    assert_eq!(reg4["summary"]["carried_in"], 1);
+    assert_eq!(reg4["summary"]["opened"], 1);
+    // Each new F08A revision for the year supersedes the earlier ones, signed or not.
+    let rpdf = base64::engine::general_purpose::STANDARD.encode(b"%PDF-1.7 register");
+    let r1 = ok(&mut app, "record_save_generated", json!({"sim": sim, "rtype": "F08A", "period": "2026-06", "date": "2026-12-01", "status": "signed", "b64": rpdf}));
+    let r2 = ok(&mut app, "record_save_generated", json!({"sim": sim, "rtype": "F08A", "period": "2026-06", "date": "2026-12-02", "status": "signed", "b64": rpdf}));
+    assert_eq!(ok(&mut app, "record_get", json!({"id": r1["record_id"]}))["record"]["status"], "superseded");
+    let cur = ok(&mut app, "record_get", json!({"id": r2["record_id"]}));
+    assert!(cur["record"]["rel_path"].as_str().unwrap().replace('\\', "/").contains("03_Defects/Master_Defect_Register/2026-27/"), "{}", cur["record"]["rel_path"]);
+    let f08a_open: i64 = app.db().unwrap().query_row("SELECT COUNT(*) FROM tasks WHERE code='F08A' AND status='open'", [], |r| r.get(0)).unwrap();
+    assert_eq!(f08a_open, 0, "no monthly F08A checklist item any more");
 
     // Reliability, then a generated F09 that is e-signed and later signed by hand.
     let rel = ok(&mut app, "reliability_get", json!({"sim": sim, "month": "2026-11"}));
@@ -327,7 +352,7 @@ fn opens_v1_records_folder() {
     let st = ok(&mut app, "app_state", json!({}));
     assert!(st["root"].is_string());
     let v: String = app.db.as_ref().unwrap().query_row("SELECT v FROM meta WHERE k='schema_version'", [], |r| r.get(0)).unwrap();
-    assert_eq!(v, "3");
+    assert_eq!(v, "4");
 }
 
 #[test]
@@ -529,4 +554,42 @@ fn hours_log_and_reopen_drops_f09_line() {
     // an old cycle recorded late still closes its own checklist item
     let r = ok(&mut app, "airac_record", json!({"sim": sim, "cycle": "2606", "installed_on": "2026-06-12"}));
     assert_eq!(r["tasks_done"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn defects_table_upgrade_keeps_rows() {
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch(
+        "CREATE TABLE defects(
+          id TEXT PRIMARY KEY, year INTEGER NOT NULL, seq INTEGER NOT NULL,
+          sim_id TEXT NOT NULL,
+          raised_at TEXT NOT NULL, reported_by TEXT, source TEXT, severity TEXT,
+          description TEXT, system TEXT, impact TEXT,
+          caam_required INTEGER NOT NULL DEFAULT 0, caam_ref TEXT, caam_date TEXT,
+          corrective TEXT, parts TEXT, performed_by TEXT, action_at TEXT,
+          ccs_required INTEGER NOT NULL DEFAULT 0, ccs_ref TEXT,
+          downtime_h REAL,
+          status TEXT NOT NULL DEFAULT 'O',
+          deferral_reason TEXT, deferral_caam_ref TEXT,
+          back_in_service TEXT, released INTEGER, release_reason TEXT, released_by TEXT,
+          closed_date TEXT,
+          created_by TEXT, created_at TEXT, updated_at TEXT,
+          UNIQUE(year, seq)
+        );
+        INSERT INTO defects(id,year,seq,sim_id,raised_at,description,status,closed_date,downtime_h) VALUES
+          ('D-2026-001',2026,1,'TRC5000-P2834-014','2026-08-03','PFD','C','2026-08-04',2.5),
+          ('D-2026-002',2026,2,'TRC5000-P2834-014','2026-08-20','Lamp','O',NULL,NULL),
+          ('D-2026-003',2026,3,'TRC4000-C172G-31','2026-09-09','Brake','C','2026-09-09',1.0);",
+    )
+    .unwrap();
+    crate::db::migrate(&db).unwrap();
+    crate::db::migrate(&db).unwrap();
+    let sql: String = db.query_row("SELECT sql FROM sqlite_master WHERE name='defects'", [], |r| r.get(0)).unwrap();
+    assert!(!sql.contains("UNIQUE"), "{sql}");
+    let n: i64 = db.query_row("SELECT COUNT(*) FROM defects", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 3);
+    let dt: f64 = db.query_row("SELECT downtime_h FROM defects WHERE id='D-2026-001'", [], |r| r.get(0)).unwrap();
+    assert_eq!(dt, 2.5);
+    db.execute("INSERT INTO defects(id,year,seq,sim_id,raised_at,status) VALUES('SEP-2026-002',2026,2,'TRC4000-C172G-31','2026-12-08','O')", []).unwrap();
+    assert!(db.execute("DELETE FROM defects WHERE id='D-2026-003'", []).is_err(), "defects still cannot be deleted");
 }

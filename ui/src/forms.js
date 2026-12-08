@@ -364,7 +364,9 @@ export async function genF08A(o) {
     const s = o.summary;
     const sc = [31, 141, 261, 381, 501, 631, 761];
     if (o.signed) w.blank(32, 455, 140, 468);
-    [mmyyyy(o.month), s.opened, s.closed, s.carried, hm(s.downtime_h), s.caam].forEach((v, k) => w.center(String(v), sc[k], sc[k + 1], 454.1, 468.5, 9));
+    const period = o.periodLabel || (o.month ? mmyyyy(o.month) : '');
+    [period, s.opened, s.closed, s.carried, hm(s.downtime_h), s.caam].forEach((v, k) => w.center(String(v), sc[k], sc[k + 1], 454.1, 468.5, k === 0 && period.length > 12 ? 7.5 : 9));
+    if (o.periodNote) w.at(o.periodNote, 32, 477, 7, { color: GREY });
     if (!o.signed) {
       w.left(o.compiledName, 185, 508, 533.5, 8.5, 148);
       w.left(o.reviewedName, 185, 533.5, 559, 8.5, 148);

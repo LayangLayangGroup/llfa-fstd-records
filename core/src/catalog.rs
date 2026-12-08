@@ -7,7 +7,8 @@ pub struct RType {
     pub code: &'static str,
     pub form_ref: &'static str,
     pub title: &'static str,
-    /// Folder under the simulator folder. "{Y}" = year, "{M}" = month folder.
+    /// Folder under the simulator folder. "{Y}" = year, "{M}" = month folder,
+    /// "{QY}" = qualification year of the period (e.g. 2026-27).
     pub folder: &'static str,
     pub group: &'static str,
 }
@@ -21,7 +22,7 @@ pub const RTYPES: &[RType] = &[
     RType { code: "F06", form_ref: "LLFA-SIM-F06", title: "Safety Briefing Attendance", folder: "02_Monthly_Records/{Y}/{M}/Hand_Filled_Forms", group: "Operations" },
     RType { code: "F07", form_ref: "LLFA-SIM-F07", title: "Utilisation / Reliability Report", folder: "02_Monthly_Records/{Y}/{M}/Monthly_Reports", group: "Monthly reports" },
     RType { code: "F08", form_ref: "LLFA-SIM-F08", title: "Defect Log Form", folder: "03_Defects/{Y}", group: "Defects" },
-    RType { code: "F08A", form_ref: "LLFA-SIM-F08A", title: "Master Defect Register", folder: "02_Monthly_Records/{Y}/{M}/Monthly_Reports", group: "Monthly reports" },
+    RType { code: "F08A", form_ref: "LLFA-SIM-F08A", title: "Master Defect Register", folder: "03_Defects/Master_Defect_Register/{QY}", group: "Defects" },
     RType { code: "F09", form_ref: "LLFA-SIM-F09", title: "Monthly Log Summary", folder: "02_Monthly_Records/{Y}/{M}/Monthly_Reports", group: "Monthly reports" },
     RType { code: "SUBJ", form_ref: "TRC-SUBJ", title: "TRC Subjective Test", folder: "02_Monthly_Records/{Y}/{M}/Hand_Filled_Forms", group: "Maintenance checks" },
     RType { code: "FLOG", form_ref: "FLIGHTLOGGER", title: "Flight Logger Report", folder: "02_Monthly_Records/{Y}/{M}/Monthly_Reports", group: "Operations" },
@@ -120,7 +121,6 @@ pub fn default_programme() -> Vec<(&'static str, &'static str, &'static str, &'s
         ("F04", "Flight & Discrepancy Log sheets filed", "LLFA-SIM-F04", "F04", "monthly", "next:7", "", "", true),
         ("F06", "Safety Briefing attendance filed", "LLFA-SIM-F06", "F06", "monthly", "next:7", "", "", true),
         ("F07", "Reliability Report (F07) signed", "LLFA-SIM-F07", "F07", "monthly", "next:10", "", "", false),
-        ("F08A", "Master Defect Register (F08A) signed", "LLFA-SIM-F08A", "F08A", "monthly", "next:10", "", "", false),
         ("F09", "Monthly Log Summary (F09) signed", "LLFA-SIM-F09", "F09", "monthly", "next:10", "", "", false),
     ]
 }
@@ -141,9 +141,11 @@ LAYOUT
   TRC4000-C172G-31\           Records for the SEP FNPT II (CAAM ID MY-3001)
       01_Certificates\           CoQ / UAC and supplier certificates
       02_Monthly_Records\YYYY\YYYY-MM_Month\Hand_Filled_Forms\  scans of F01-F04, F06, subjective tests
-      02_Monthly_Records\YYYY\YYYY-MM_Month\Monthly_Reports\    F07, F08A, F09, FlightLogger reports,
-                                 Flight Logger reports for that month
-      03_Defects\YYYY\           F08 defect forms, by Defect ID
+      02_Monthly_Records\YYYY\YYYY-MM_Month\Monthly_Reports\    F07, F09 and Flight Logger
+                                 reports for that month (F08A up to Nov 2026 also here)
+      03_Defects\YYYY\           F08 defect forms, by Defect ID (MEP-2026-001, SEP-2026-001, ...)
+      03_Defects\Master_Defect_Register\2026-27\  F08A Master Defect Register, one per
+                                 qualification year (1 Jun - 31 May); latest revision is current
       04_QTG\YYYY\               QTG quarterly checks (report, run files, manifest); 04_QTG\MQTG\ approved MQTG
       05_Configuration_Control\  F05 CCS and technical notes
       06_Navigation_Data_AIRAC\  AIRAC update evidence

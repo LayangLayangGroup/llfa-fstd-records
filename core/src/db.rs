@@ -3,7 +3,7 @@
 
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 pub fn migrate(db: &Connection) -> Result<(), String> {
     db.execute_batch(
@@ -105,8 +105,7 @@ CREATE TABLE IF NOT EXISTS defects(
   deferral_reason TEXT, deferral_caam_ref TEXT,
   back_in_service TEXT, released INTEGER, release_reason TEXT, released_by TEXT,
   closed_date TEXT,
-  created_by TEXT, created_at TEXT, updated_at TEXT,
-  UNIQUE(year, seq)
+  created_by TEXT, created_at TEXT, updated_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS reliability(
@@ -206,6 +205,49 @@ CREATE TRIGGER IF NOT EXISTS users_no_delete BEFORE DELETE ON users
            PRIMARY KEY(sim_id, month));",
     )
     .map_err(|e| e.to_string())?;
+    // v4 (FRS 2.4): each simulator numbers its own defects (MEP-2026-001, SEP-2026-001), so the
+    // old department-wide UNIQUE(year, seq) goes. SQLite cannot drop a constraint, so the table is
+    // rebuilt with every row and column kept as it is; the defect ID stays the primary key.
+    let old_sql: String = db
+        .query_row("SELECT COALESCE(sql,'') FROM sqlite_master WHERE type='table' AND name='defects'", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if old_sql.replace(' ', "").contains("UNIQUE(year,seq)") {
+        let cols: Vec<String> = {
+            let mut st = db.prepare("SELECT name FROM pragma_table_info('defects') ORDER BY cid").map_err(|e| e.to_string())?;
+            let v = st.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?.filter_map(|x| x.ok()).collect();
+            v
+        };
+        let new_sql = old_sql.replacen("CREATE TABLE defects", "CREATE TABLE defects_v4", 1).replacen("CREATE TABLE IF NOT EXISTS defects", "CREATE TABLE defects_v4", 1);
+        let new_sql = {
+            let i = new_sql.rfind("UNIQUE").ok_or("defects table definition not recognised")?;
+            let j = new_sql[i..].find(')').map(|k| i + k + 1).ok_or("defects table definition not recognised")?;
+            let head = new_sql[..i].trim_end().trim_end_matches(',');
+            format!("{}{}", head, &new_sql[j..])
+        };
+        let list = cols.join(", ");
+        let before: i64 = db.query_row("SELECT COUNT(*) FROM defects", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+        db.execute_batch(&format!(
+            "PRAGMA foreign_keys = OFF;
+             BEGIN IMMEDIATE;
+             {new_sql};
+             INSERT INTO defects_v4({list}) SELECT {list} FROM defects;
+             DROP TRIGGER IF EXISTS defects_no_delete;
+             DROP TABLE defects;
+             ALTER TABLE defects_v4 RENAME TO defects;
+             CREATE TRIGGER defects_no_delete BEFORE DELETE ON defects
+               BEGIN SELECT RAISE(ABORT, 'Defect IDs are never deleted or reused'); END;
+             COMMIT;
+             PRAGMA foreign_keys = ON;"
+        ))
+        .map_err(|e| {
+            let _ = db.execute_batch("ROLLBACK; PRAGMA foreign_keys = ON;");
+            format!("Database upgrade (defects) failed: {e}")
+        })?;
+        let after: i64 = db.query_row("SELECT COUNT(*) FROM defects", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+        if after != before {
+            return Err(format!("Database upgrade (defects) did not keep every defect ({before} before, {after} after)"));
+        }
+    }
     db.execute(
         "INSERT OR REPLACE INTO meta(k,v) VALUES('schema_version', ?1)",
         [SCHEMA_VERSION.to_string()],

@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { call } from '../api.js';
 import { genF08 } from '../forms.js';
 import { useApp, useData, Err, Modal, Field, Input, Area, Select, SimSwitch, Pill, RecStatus, dmy, dmyhm, rid, todayIso, simShort, monthName } from '../ui.jsx';
-import { F08AModal, FormRecords } from './month.jsx';
+import { F08AModal, FormRecords, updateRegisterToast } from './month.jsx';
 import { GenerateFooter, getMaster, saveGenerated, sealInfo, attachSigned, openRecord } from '../formsui.jsx';
 
 const SEV = { S: 'Severe', M: 'Moderate', m: 'Minor' };
@@ -11,7 +11,7 @@ const IMPACT = { G: ['warn', 'Grounded'], L: ['caution', 'Limitation'], N: ['off
 const STATUS = { O: ['caution', 'Open'], C: ['go', 'Closed'], D: ['info', 'Deferred'] };
 const nowLocal = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
 
-function RaiseModal({ onClose, onDone, simFixed }) {
+function RaiseModal({ onClose, onDone, simFixed, onRegister }) {
   const { sims, sim: ctxSim, toast, user } = useApp();
   const sim = simFixed || ctxSim;
   const [f, setF] = useState({ sim, raised_at: nowLocal(), reported_by: '', source: 'Flight Session', severity: 'M', impact: 'N', description: '', system: '', caam_required: false });
@@ -20,7 +20,11 @@ function RaiseModal({ onClose, onDone, simFixed }) {
   return (
     <Modal wide title="Raise a defect (F08 Section 1)" sub="The Defect ID is given automatically and is never reused" onClose={onClose}
       footer={[<button class="btn" onClick={onClose}>Cancel</button>, <button class="btn primary" onClick={async () => {
-        try { const r = await call('defect_create', f); toast(`Defect ${r.id} raised`); onDone(r.id); onClose(); } catch (e) { setErr(e.message); }
+        let r;
+        try { r = await call('defect_create', f); } catch (e) { setErr(e.message); return; }
+        toast(`Defect ${r.id} raised`); onDone(r.id); onClose();
+        const simRow = sims.find((s) => s.id === f.sim);
+        if (simRow) updateRegisterToast(simRow, [f.raised_at, todayIso()], user, toast).then(() => onRegister?.());
       }}>Raise defect</button>]}>
       <Err msg={err} />
       <div class="form3">
@@ -65,7 +69,9 @@ function DefectModal({ id, onClose, onChanged }) {
       toast(status === 'C' ? `${id} closed and released` : status === 'D' ? `${id} deferred` : `${id} saved`);
       reload();
       onChanged();
-    } catch (e) { setErr(e.message); }
+    } catch (e) { setErr(e.message); return; }
+    const simRow = sims.find((s) => s.id === d.sim_id);
+    if (simRow) updateRegisterToast(simRow, [d.raised_at, todayIso()], user, toast).then(() => onChanged());
   };
   const simRow = sims.find((s) => s.id === d.sim_id);
   const RO = closed ? { disabled: true } : {};
@@ -158,7 +164,7 @@ export default function Defects({ params = {}, embedded, sim: simProp, month, on
     <div class={embedded ? '' : 'page'}>
       {embedded ? (
         <div class="tabhead">
-          <div><h2 style={{ margin: 0 }}>Defects (F08) and register (F08A)</h2><p class="small muted" style={{ margin: '2px 0 0' }}>One F08 per defect: Open, Corrective action, Close. IDs run D-YYYY-NNN and are never reused.</p></div>
+          <div><h2 style={{ margin: 0 }}>Defects (F08) and register (F08A)</h2><p class="small muted" style={{ margin: '2px 0 0' }}>One F08 per defect: Open, Corrective action, Close. Each simulator numbers its own defects (e.g. MEP-2026-001), restarting each qualification year. IDs are never reused.</p></div>
           <div class="row">
             <div class="seg">{[['all', 'All'], ['open', 'Open'], ['C', 'Closed']].map(([k, t]) => <button class={status === k ? 'on' : ''} onClick={() => setStatus(k)}>{t}</button>)}</div>
             <button class="btn primary" onClick={() => setRaise(true)}>Raise defect</button>
@@ -166,7 +172,7 @@ export default function Defects({ params = {}, embedded, sim: simProp, month, on
         </div>
       ) : (
         <div class="head">
-          <div><h1>Defects</h1><p>One F08 per defect, through Open, Corrective action and Close. IDs run D-YYYY-NNN and are never reused.</p></div>
+          <div><h1>Defects</h1><p>One F08 per defect, through Open, Corrective action and Close. Each simulator numbers its own defects (e.g. MEP-2026-001, SEP-2026-001), restarting each qualification year. IDs are never reused.</p></div>
           <div class="tools">
             <SimSwitch sims={sims} value={simSel} onChange={setSim} allowAll />
             <div class="seg">{[['all', 'All'], ['open', 'Open & deferred'], ['C', 'Closed']].map(([k, t]) => <button class={status === k ? 'on' : ''} onClick={() => setStatus(k)}>{t}</button>)}</div>
@@ -192,18 +198,36 @@ export default function Defects({ params = {}, embedded, sim: simProp, month, on
           </tbody>
         </table>
       </div>
-      {embedded && month && simRow && (
-        <>
-          <div class="tabhead" style={{ marginTop: 22 }}>
-            <div><h3 style={{ margin: 0 }}>Master Defect Register (F08A) · {monthName(month)}</h3><p class="small muted" style={{ margin: '2px 0 0' }}>Issue it every month. It lists every defect ever raised on this simulator up to the end of the month (closed ones with their closing date), so it stays the complete master register.</p></div>
-            <button class="btn primary" onClick={() => setReg(true)}>Generate F08A</button>
-          </div>
-          <FormRecords key={`f08a-${month}-${regKey}`} sim={sim} month={month} rtype="F08A" onChanged={onChanged} />
-        </>
-      )}
-      {raise && <RaiseModal simFixed={simProp} onClose={() => setRaise(false)} onDone={(id) => { changed(); setOpen(id); }} />}
-      {open && <DefectModal id={open} onClose={() => setOpen(null)} onChanged={changed} />}
-      {reg && simRow && <F08AModal sim={simRow} month={month} onClose={() => setReg(false)} onDone={() => { setRegKey((x) => x + 1); onChanged?.(); }} />}
+      {embedded && simRow && <Register sim={simRow} regKey={regKey} onIssue={(y) => setReg(y)} onChanged={onChanged} />}
+      {raise && <RaiseModal simFixed={simProp} onClose={() => setRaise(false)} onDone={(id) => { changed(); setOpen(id); }} onRegister={() => setRegKey((x) => x + 1)} />}
+      {open && <DefectModal id={open} onClose={() => setOpen(null)} onChanged={() => { changed(); setRegKey((x) => x + 1); }} />}
+      {reg && simRow && <F08AModal sim={simRow} year={reg} onClose={() => setReg(false)} onDone={() => { setRegKey((x) => x + 1); onChanged?.(); }} />}
     </div>
+  );
+}
+
+/** One simulator's Master Defect Register (F08A) for a qualification year, with its issued revisions. */
+function Register({ sim, regKey, onIssue, onChanged }) {
+  const { toast, user } = useApp();
+  const [year, setYear] = useState(null);
+  const { data, reload } = useData('defect_register', year ? { sim: sim.id, year } : { sim: sim.id }, [regKey]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (data && year == null) setYear(data.year); }, [data]);
+  if (!data) return null;
+  return (
+    <>
+      <div class="tabhead" style={{ marginTop: 22 }}>
+        <div>
+          <h3 style={{ margin: 0 }}>Master Defect Register (F08A) · {sim.short || sim.id} · qualification year {data.label}</h3>
+          <p class="small muted" style={{ margin: '2px 0 0' }}>One register for this simulator for {dmy(data.from)} to {dmy(data.to)}. FRS updates it each time a defect is raised, changed or closed: the new revision replaces the earlier one, which stays on file. {data.defects.length} defect{data.defects.length === 1 ? '' : 's'} on it · {data.summary.carried} still open.</p>
+        </div>
+        <div class="row">
+          <div class="seg"><button onClick={() => setYear(data.year - 1)} title="Previous qualification year">‹</button><button class="on">{data.label}</button><button onClick={() => setYear(data.year + 1)} title="Next qualification year">›</button></div>
+          <button class="btn" disabled={busy} onClick={async () => { setBusy(true); await updateRegisterToast(sim, [data.from], user, toast); setBusy(false); reload(); onChanged?.(); }}>Update F08A now</button>
+          <button class="btn primary" onClick={() => onIssue(data.year)}>Issue F08A…</button>
+        </div>
+      </div>
+      <FormRecords key={`f08a-${data.period}-${regKey}`} sim={sim.id} month={data.period} rtype="F08A" onChanged={onChanged} emptyText={`No F08A issued for ${data.label} yet. It is issued automatically with the next defect, or use Update F08A now.`} />
+    </>
   );
 }

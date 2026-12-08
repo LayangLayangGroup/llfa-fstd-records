@@ -111,7 +111,7 @@ impl App {
     /// its fingerprint before and after the move; nothing is copied or deleted.
     fn records_reorganise(&mut self, a: &Value) -> R<Value> {
         let dry = crate::bo(a, "dry_run");
-        const MONTHLY: [&str; 10] = ["F01", "F02", "F03", "F04", "F06", "SUBJ", "F07", "F08A", "F09", "FLOG"];
+        const MONTHLY: [&str; 9] = ["F01", "F02", "F03", "F04", "F06", "SUBJ", "F07", "F09", "FLOG"];
         let recs = query(self.db()?, "SELECT id, sim_id, rtype, activity_date, period, rel_path, sha256 FROM records WHERE sim_id IS NOT NULL", &[])?;
         let mut plan = vec![];
         for r in recs {
@@ -500,7 +500,7 @@ impl App {
                 "sim": query_one(db, "SELECT * FROM sims WHERE id=?1", &[sim])?,
                 "tasks": query(db, "SELECT t.*, p.sort FROM tasks t LEFT JOIN programme p ON p.sim_id=t.sim_id AND p.code=t.code WHERE t.sim_id=?1 AND t.month>=?2 AND t.month<=?3 ORDER BY t.month, p.sort, t.due_date", &[sim, &from, &to])?,
                 "reliability": query(db, "SELECT * FROM reliability WHERE sim_id=?1 AND month>=?2 AND month<=?3 ORDER BY month", &[sim, &from, &to])?,
-                "defects": query(db, "SELECT * FROM defects WHERE sim_id=?1 AND substr(raised_at,1,10)<=?3 AND (status<>'C' OR COALESCE(closed_date,'')>=?2) ORDER BY year, seq", &[sim, &first, &last])?,
+                "defects": query(db, "SELECT * FROM defects WHERE sim_id=?1 AND substr(raised_at,1,10)<=?3 AND (status<>'C' OR COALESCE(closed_date,'')>=?2) ORDER BY substr(raised_at,1,10), created_at, id", &[sim, &first, &last])?,
                 "records": query(db, "SELECT id, rtype, form_ref, title, activity_date, period, kind, status, signed_copy, signed_of, linked_id, notes, sha256, created_by FROM records WHERE sim_id=?1 AND activity_date>=?2 AND activity_date<=?3 AND status NOT IN ('void','superseded') AND rtype<>'DOC' ORDER BY activity_date, id", &[sim, &first, &last])?,
                 "airac": query(db, "SELECT * FROM airac_updates WHERE sim_id=?1 AND installed_on>=?2 AND installed_on<=?3 ORDER BY installed_on", &[sim, &first, &last])?,
                 "no_sessions": query(db, "SELECT month FROM month_flags WHERE sim_id=?1 AND month>=?2 AND month<=?3 AND no_sessions=1", &[sim, &from, &to])?,

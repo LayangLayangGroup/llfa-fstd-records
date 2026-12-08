@@ -430,7 +430,33 @@ impl App {
         if !self.uses_password() {
             let _ = self.auto_user();
         }
+        self.upgrade_f08a_yearly()?;
         Ok(())
+    }
+
+    /// FRS 2.4: the F08A Master Defect Register is one living register per simulator per
+    /// qualification year, no longer a monthly form. The monthly checklist item is retired once:
+    /// open monthly F08A items are marked not applicable (with the reason), done ones stay as history.
+    fn upgrade_f08a_yearly(&self) -> R<()> {
+        if self.setting("upgrade_f08a_yearly") == "1" {
+            return Ok(());
+        }
+        const REASON: &str = "Replaced by the yearly Master Defect Register (one per simulator per qualification year, FRS 2.4)";
+        self.tx(|app| {
+            let db = app.db()?;
+            let rules = db.execute("UPDATE programme SET active=0 WHERE code='F08A' AND active=1", []).map_err(e)?;
+            let open = db
+                .execute(
+                    "UPDATE tasks SET status='na', na_reason=?1, done_by='FRS', done_on=?2, updated_at=?3 WHERE code='F08A' AND status='open'",
+                    params![REASON, dates::ymd(dates::today()), dates::now_ts()],
+                )
+                .map_err(e)?;
+            db.execute("INSERT OR REPLACE INTO settings(k,v) VALUES('upgrade_f08a_yearly','1')", []).map_err(e)?;
+            if rules > 0 || open > 0 {
+                app.log("programme_changed", "programme", "F08A", json!({"change": "F08A monthly item retired; yearly register per simulator", "rules_off": rules, "open_items_na": open, "reason": REASON}))?;
+            }
+            Ok(())
+        })
     }
 
     fn save_config(&self) -> R<()> {

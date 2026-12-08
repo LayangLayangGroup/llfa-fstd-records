@@ -23,7 +23,7 @@ export const TABS = [
   ['f04', 'Flight & discrepancy log', ['F04'], 'Hand-filled checks', 'LLFA-SIM-F04'],
   ['f06', 'Safety briefing', ['F06'], 'Hand-filled checks', 'LLFA-SIM-F06'],
   ['f07', 'Flight Logger & F07', ['FLOG', 'F07'], 'Monthly reports', 'LLFA-SIM-F07'],
-  ['defects', 'Defects F08 / F08A', ['F08A'], 'Monthly reports', 'LLFA-SIM-F08'],
+  ['defects', 'Defects F08 / F08A', [], 'Monthly reports', 'LLFA-SIM-F08'],
   ['f09', 'Monthly log summary F09', ['F09'], 'Monthly reports', 'LLFA-SIM-F09'],
   ['qtg', 'QTG', ['QTG'], 'Qualification', 'LLFA-SIM-F03A'],
   ['airac', 'AIRAC', ['AIRAC'], 'Qualification', ''],
@@ -413,8 +413,7 @@ export default function SimWorkspace({ params }) {
           )}
           {yd.data && tab === 'defects' && (
             <>
-              <YearStrip tasks={yd.data.tasks} codes={['F08A']} year={year} month={month} onMonth={setMonth} today={today} start={yd.data.programme_start} />
-              <Defects key={`${sim}-${month}`} embedded sim={sim} month={month} onChanged={reload} />
+              <Defects key={sim} embedded sim={sim} onChanged={reload} />
             </>
           )}
           {yd.data && tab === 'f09' && (

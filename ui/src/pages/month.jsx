@@ -4,7 +4,8 @@ import { useEffect, useState } from 'preact/hooks';
 import { call } from '../api.js';
 import { genF09, genF08A } from '../forms.js';
 import { useApp, useData, Err, Modal, Field, Input, Area, Select, RecStatus, ReasonModal, dmy, rid, monthName, todayIso, airacEffective } from '../ui.jsx';
-import { GenerateFooter, getMaster, saveGenerated, sealInfo, attachSigned, openRecord } from '../formsui.jsx';
+import { GenerateFooter, getMaster, saveGenerated, sealInfo, attachSigned, openRecord, hasSignedMaster } from '../formsui.jsx';
+import { bytesToB64 } from '../api.js';
 
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
@@ -95,22 +96,77 @@ function F09Modal({ ov, onClose, onDone }) {
   );
 }
 
-export function F08AModal({ sim, month, onClose, onDone }) {
+/** Builds the F08A for one simulator and qualification year from register data. */
+async function buildF08A(sim, data, signed, names) {
+  const m = await getMaster('LLFA-SIM-F08A', signed);
+  return {
+    warn: m.warn,
+    bytes: await genF08A({
+      ...(await sealInfo()), master: m.bytes, signed: m.signed, masterRef: m.docNo,
+      periodLabel: `QY ${data.label}`,
+      periodNote: `${sim.id} · qualification year ${data.label} (${dmy(data.from)} to ${dmy(data.to)}) · status as at ${dmy(data.as_at)}${data.summary.carried_in ? ` · ${data.summary.carried_in} defect${data.summary.carried_in > 1 ? 's' : ''} carried in from the previous year` : ''}`,
+      defects: data.defects, summary: data.summary, compiledName: names.compiled, reviewedName: names.reviewed,
+    }),
+  };
+}
+
+const regTitle = (data) => `Master Defect Register ${data.label} (${dmy(data.from)} to ${dmy(data.to)})`;
+
+/**
+ * Brings the simulator's Master Defect Register up to date after a defect is raised or changed:
+ * the register of the year the defect was raised in, and this year's register too when the defect
+ * is carried into it. Uses the approved signed form when there is one (official at once), otherwise
+ * the blank form for wet signature. Each new revision supersedes the earlier one for that year.
+ */
+export async function updateRegister(sim, dates, user) {
+  const regs = [];
+  for (const date of [...new Set(dates.filter(Boolean).map((d) => d.slice(0, 10)))]) {
+    const data = await call('defect_register', { sim: sim.id, date });
+    if (!regs.some((r) => r.period === data.period) && (data.defects.length || regs.length === 0)) regs.push(data);
+  }
+  let reviewed = '';
+  try { reviewed = (await call('settings_get')).settings.ack_name || ''; } catch {}
+  const names = { compiled: lsGet('frs.checkedName') || user?.full_name || '', reviewed };
+  const signed = await hasSignedMaster('LLFA-SIM-F08A');
+  const out = [];
+  for (const data of regs) {
+    const { bytes } = await buildF08A(sim, data, signed, names);
+    const r = await call('record_save_generated', { sim: sim.id, rtype: 'F08A', period: data.period, title: regTitle(data), status: signed ? 'signed' : 'draft', b64: bytesToB64(bytes) });
+    out.push({ id: r.record_id, label: data.label, signed });
+  }
+  return out;
+}
+
+/** Runs updateRegister and reports the result in one toast. Never blocks the defect itself. */
+export async function updateRegisterToast(sim, dates, user, toast) {
+  try {
+    const out = await updateRegister(sim, dates, user);
+    if (out.length) toast(`Master Defect Register ${out.map((o) => `${o.label} (${rid(o.id)})`).join(', ')} updated${out[0].signed ? '' : ' - print, sign and attach the scan'}`);
+  } catch (e) {
+    toast(`The defect is saved, but the Master Defect Register was not updated: ${e.message}. Use Update F08A now on the Defects tab.`);
+  }
+}
+
+export function F08AModal({ sim, year, onClose, onDone }) {
   const { user, toast } = useApp();
-  const { data } = useData('defect_register', { sim: sim.id, month });
+  const { data } = useData('defect_register', { sim: sim.id, year });
   const [names, setNames] = useState({ compiled: lsGet('frs.checkedName') || user.full_name, reviewed: '' });
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [warn, setWarn] = useState('');
   useEffect(() => { call('settings_get').then((s) => setNames((x) => ({ ...x, reviewed: s.settings.ack_name || '' }))).catch(() => {}); }, []);
   return (
-    <Modal wide title={`Master Defect Register (F08A) - ${monthName(month)}`} sub={`${sim.id} · every defect raised up to the end of ${monthName(month)}, with its status at month end`} onClose={onClose}
+    <Modal wide title={`Master Defect Register (F08A) - ${sim.short || sim.id} ${data ? data.label : ''}`} sub={data ? `${sim.id} · qualification year ${dmy(data.from)} to ${dmy(data.to)} · status as at ${dmy(data.as_at)}` : sim.id} onClose={onClose}
+      note="This issues a new revision of the year's register. The earlier revision is kept on file as superseded."
       footer={data && <GenerateFooter formRef="LLFA-SIM-F08A" onClose={onClose} busy={busy} setBusy={setBusy} setErr={setErr}
-        build={async ({ signed }) => { const m = await getMaster('LLFA-SIM-F08A', signed); return genF08A({ ...(await sealInfo()), master: m.bytes, signed: m.signed, masterRef: m.docNo, month, defects: data.defects, summary: data.summary, compiledName: names.compiled, reviewedName: names.reviewed }); }}
-        save={async (bytes, status) => { const id = await saveGenerated({ sim: sim.id, rtype: 'F08A', period: month, title: `Master Defect Register ${monthName(month)}`, bytes, status }); toast(`F08A ${status === 'signed' ? 'issued' : 'saved'} as ${rid(id)}`); onDone(); }} />}>
+        build={async ({ signed }) => { const b = await buildF08A(sim, data, signed, names); setWarn(b.warn); return b.bytes; }}
+        save={async (bytes, status) => { const id = await saveGenerated({ sim: sim.id, rtype: 'F08A', period: data.period, title: regTitle(data), bytes, status }); toast(`F08A ${data.label} ${status === 'signed' ? 'issued' : 'saved'} as ${rid(id)}`); onDone(); }} />}>
       <Err msg={err} />
+      {warn && <div class="notebox">{warn}</div>}
       {data && (
         <>
-          <p>{data.defects.length ? `${data.defects.length} defect${data.defects.length > 1 ? 's' : ''} on the register` : 'No defects raised yet - the register shows the month with zero counts.'} · opened {data.summary.opened} · closed {data.summary.closed} · carried forward {data.summary.carried}</p>
+          <p>{data.defects.length ? `${data.defects.length} defect${data.defects.length > 1 ? 's' : ''} on the register` : 'No defects raised this qualification year yet.'} · opened {data.summary.opened} · closed {data.summary.closed} · still open {data.summary.carried}{data.summary.carried_in ? ` · carried in ${data.summary.carried_in}` : ''}</p>
+          {data.defects.length > 10 && <div class="notebox">{data.defects.length} defects: the F08A will run to {Math.ceil(data.defects.length / 10)} pages.</div>}
           <div class="form">
             <Field label="Compiled by (blank form only)"><Input value={names.compiled} onInput={(v) => setNames({ ...names, compiled: v })} /></Field>
             <Field label="Reviewed by (blank form only)"><Input value={names.reviewed} onInput={(v) => setNames({ ...names, reviewed: v })} /></Field>
@@ -122,13 +178,13 @@ export function F08AModal({ sim, month, onClose, onDone }) {
 }
 
 /** Generated forms of one type for a month, with "attach signed copy" for blank-form drafts. */
-export function FormRecords({ sim, month, rtype, onChanged }) {
+export function FormRecords({ sim, month, rtype, onChanged, emptyText }) {
   const { toast } = useApp();
   const { data, reload } = useData('records_list', { sim, period: month, rtype });
   const rows = (data || []).filter((r) => r.status !== 'superseded');
   return (
     <div class="tablewrap"><table class="log"><thead><tr><th>Record</th><th>Title</th><th>Filed</th><th>Status</th><th /></tr></thead><tbody>
-      {rows.length === 0 && <tr><td colSpan={5} class="empty">Not issued for {monthName(month)} yet.</td></tr>}
+      {rows.length === 0 && <tr><td colSpan={5} class="empty">{emptyText || `Not issued for ${monthName(month)} yet.`}</td></tr>}
       {rows.map((r) => (
         <tr>
           <td><button class="btn ghost sm" onClick={() => openRecord(r.id, toast)}>{rid(r.id)}</button></td><td>{r.title}</td><td class="small nowrap">{dmy(r.activity_date)} · {r.created_by}</td><td><RecStatus r={r} /></td>
