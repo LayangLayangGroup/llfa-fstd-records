@@ -153,7 +153,16 @@ fn full_month_and_tamper_detection() {
     let rpdf = base64::engine::general_purpose::STANDARD.encode(b"%PDF-1.7 register");
     // An old monthly F08A for June 2026 (same period key) must never be superseded by the yearly register.
     let june = ok(&mut app, "record_save_generated", json!({"sim": sim, "rtype": "F07", "period": "2026-06", "date": "2026-07-05", "status": "signed", "b64": rpdf}));
-    app.db().unwrap().execute("UPDATE records SET rtype='F08A' WHERE id=?1", [june["record_id"].as_i64().unwrap()]).unwrap();
+    app.db().unwrap().execute("UPDATE records SET rtype='F08A', title='Master Defect Register June 2026' WHERE id=?1", [june["record_id"].as_i64().unwrap()]).unwrap();
+    // Its file name carries "Master-Defect-Register" (hyphens), as the real June 2026 F08A does.
+    let jrel: String = app.db().unwrap().query_row("SELECT rel_path FROM records WHERE id=?1", [june["record_id"].as_i64().unwrap()], |r| r.get(0)).unwrap();
+    let jnew = jrel.replace("LLFA-SIM-F07", "LLFA-SIM-F08A_Master-Defect-Register-June-2026");
+    let jid = june["record_id"].as_i64().unwrap();
+    let jold = std::path::PathBuf::from(ok(&mut app, "record_path", json!({"id": jid}))["path"].as_str().unwrap());
+    std::fs::rename(&jold, jold.with_file_name(std::path::Path::new(&jnew.replace('\\', "/")).file_name().unwrap())).unwrap();
+    let jsha: String = app.db().unwrap().query_row("SELECT sha256 FROM records WHERE id=?1", [jid], |r| r.get(0)).unwrap();
+    app.db().unwrap().execute("INSERT INTO record_moves(record_id,from_rel,to_rel,sha256,moved_by,moved_at) VALUES(?1,?2,?3,?4,'test','2026-12-08')", rusqlite::params![jid, jrel, jnew, jsha]).unwrap();
+    app.db().unwrap().execute("UPDATE records SET rel_path=?1 WHERE id=?2", rusqlite::params![jnew, jid]).unwrap();
     let r1 = ok(&mut app, "record_save_generated", json!({"sim": sim, "rtype": "F08A", "period": "2026-06", "date": "2026-12-01", "status": "signed", "b64": rpdf}));
     let r2 = ok(&mut app, "record_save_generated", json!({"sim": sim, "rtype": "F08A", "period": "2026-06", "date": "2026-12-02", "status": "signed", "b64": rpdf}));
     assert_eq!(ok(&mut app, "record_get", json!({"id": r1["record_id"]}))["record"]["status"], "superseded");

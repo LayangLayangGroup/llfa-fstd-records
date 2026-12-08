@@ -1,6 +1,6 @@
 {
   "name": "frs-ui",
-  "version": "2.4.1",
+  "version": "2.4.2",
   "private": true,
   "description": "LLFA FSTD Records System - user interface",
   "scripts": {

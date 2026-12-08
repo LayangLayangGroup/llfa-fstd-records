@@ -1137,7 +1137,7 @@ dependencies = [
 
 [[package]]
 name = "frs-core"
-version = "2.4.1"
+version = "2.4.2"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -2178,7 +2178,7 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "llfa-frs"
-version = "2.4.1"
+version = "2.4.2"
 dependencies = [
  "frs-core",
  "serde_json",

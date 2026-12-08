@@ -346,7 +346,7 @@ impl App {
                 query(
                     app.db()?,
                     "SELECT id, signed_copy FROM records WHERE sim_id=?1 AND rtype='F08A' AND period=?2 AND kind='generated' AND status NOT IN ('void','superseded')
-                       AND (rel_path LIKE '%Master_Defect_Register%') ORDER BY id DESC",
+                       AND instr(replace(rel_path, '\\', '/'), '/Master_Defect_Register/') > 0 ORDER BY id DESC",
                     &[&sim, &period],
                 )?
             } else {
@@ -464,8 +464,9 @@ impl App {
         }
         // Yearly registers (F08A from FRS 2.4) live in their own folder; older monthly F08As do not.
         match so(a, "yearly").as_deref() {
-            Some("1") | Some("true") => sql += " AND r.rel_path LIKE '%Master_Defect_Register%'",
-            Some("0") | Some("false") => sql += " AND r.rel_path NOT LIKE '%Master_Defect_Register%'",
+            // instr, not LIKE: in LIKE "_" matches any character, so "Master-Defect-Register" would match too.
+            Some("1") | Some("true") => sql += " AND instr(replace(r.rel_path, '\\', '/'), '/Master_Defect_Register/') > 0",
+            Some("0") | Some("false") => sql += " AND instr(replace(r.rel_path, '\\', '/'), '/Master_Defect_Register/') = 0",
             _ => {}
         }
         if let Some(v) = so(a, "from") {
