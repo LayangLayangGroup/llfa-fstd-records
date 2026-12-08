@@ -182,6 +182,89 @@ impl App {
         Ok(json!({"moved": moved, "problems": problems}))
     }
 
+    /// FRS 2.4.3, once: defects raised under the old department-wide numbering (D-2026-003)
+    /// take their simulator's own number for the qualification year they were raised in
+    /// (SEP-2026-001). The old ID is kept in `former_id`, every change is in the audit trail,
+    /// linked records follow the new ID, and their files move to the new defect folder
+    /// (fingerprint checked before and after; a file that fails the check stays where it is).
+    pub fn defects_renumber_legacy(&self) -> R<Value> {
+        let sims: Vec<String> = query(self.db()?, "SELECT id FROM sims", &[])?.into_iter().map(|r| vstr(&r, "id")).collect();
+        let mut done = vec![];
+        let mut problems: Vec<String> = vec![];
+        for sim in sims {
+            let prefix = self.defect_prefix_pub(&sim)?;
+            let all = query(self.db()?, "SELECT id, raised_at FROM defects WHERE sim_id=?1 ORDER BY substr(raised_at,1,10), created_at, id", &[&sim])?;
+            let mut used: std::collections::HashSet<String> = all.iter().map(|d| vstr(d, "id")).filter(|i| i.starts_with(&format!("{prefix}-"))).collect();
+            for d in all {
+                let old = vstr(&d, "id");
+                if old.starts_with(&format!("{prefix}-")) {
+                    continue;
+                }
+                let Ok(rd) = parse(vstr(&d, "raised_at").get(0..10).unwrap_or("")) else { continue };
+                let (qy, _, _) = self.qyear_of(&sim, rd)?;
+                let mut seq = 1;
+                let mut new = format!("{prefix}-{qy}-{seq:03}");
+                while used.contains(&new) || self.db()?.query_row("SELECT COUNT(*) FROM defects WHERE id=?1", [&new], |r| r.get::<_, i64>(0)).map_err(e)? > 0 {
+                    seq += 1;
+                    new = format!("{prefix}-{qy}-{seq:03}");
+                }
+                used.insert(new.clone());
+                let recs = query(self.db()?, "SELECT id, rel_path, sha256 FROM records WHERE linked_entity='defect' AND linked_id=?1", &[&old])?;
+                self.tx(|app| {
+                    app.db()?.execute("UPDATE defects SET id=?1, year=?2, seq=?3, former_id=?4, updated_at=?5 WHERE id=?4", params![new, qy, seq, old, dates::now_ts()]).map_err(e)?;
+                    app.db()?.execute("UPDATE records SET linked_id=?1 WHERE linked_entity='defect' AND linked_id=?2", params![new, old]).map_err(e)?;
+                    app.log("defect_renumbered", "defect", &new, json!({"from": old, "to": new, "reason": "Each simulator numbers its own defects per qualification year (FRS 2.4.3)"}))?;
+                    Ok(())
+                })?;
+                // Files of the linked records (F08 forms) move from .../<old>/ to .../<new>/
+                for r in recs {
+                    let id = r["id"].as_i64().unwrap_or(0);
+                    let old_rel = vstr(&r, "rel_path");
+                    let norm = old_rel.replace('\\', "/");
+                    let seg = format!("/{old}/");
+                    if !norm.contains(&seg) {
+                        continue;
+                    }
+                    let src = self.abs(&old_rel)?;
+                    let dest = self.abs(&norm.replacen(&seg, &format!("/{new}/"), 1))?;
+                    let ok = src.is_file() && !dest.exists() && matches!(crate::vault::sha256_file(&src), Ok((sh, _)) if sh == vstr(&r, "sha256"));
+                    if !ok {
+                        problems.push(format!("R{id:06}: left in the {old} folder (file missing, changed, or already in the new folder)"));
+                        continue;
+                    }
+                    if let Some(p) = dest.parent() {
+                        std::fs::create_dir_all(p).map_err(e)?;
+                    }
+                    if let Err(x) = std::fs::rename(&src, &dest) {
+                        problems.push(format!("R{id:06}: could not move ({x})"));
+                        continue;
+                    }
+                    let (sha2, _) = crate::vault::sha256_file(&dest)?;
+                    if sha2 != vstr(&r, "sha256") {
+                        let _ = std::fs::rename(&dest, &src);
+                        problems.push(format!("R{id:06}: check after moving failed, moved back"));
+                        continue;
+                    }
+                    let new_rel = self.rel(&dest)?;
+                    self.tx(|app| {
+                        app.db()?
+                            .execute("INSERT INTO record_moves(record_id,from_rel,to_rel,sha256,moved_by,moved_at) VALUES(?1,?2,?3,?4,?5,?6)", params![id, old_rel, new_rel, sha2, app.uname(), dates::now_ts()])
+                            .map_err(e)?;
+                        app.db()?.execute("UPDATE records SET rel_path=?1 WHERE id=?2", params![new_rel, id]).map_err(e)?;
+                        app.db()?.execute("UPDATE record_files SET rel_path=?1 WHERE record_id=?2 AND rel_path=?3", params![new_rel, id, old_rel]).map_err(e)?;
+                        app.log("record_moved", "record", &id.to_string(), json!({"from": old_rel, "to": new_rel, "sha256": sha2, "reason": format!("Defect {old} renumbered {new}")}))?;
+                        Ok(())
+                    })?;
+                    if let Some(p) = src.parent() {
+                        let _ = std::fs::remove_dir(p);
+                    }
+                }
+                done.push(json!({"from": old, "to": new}));
+            }
+        }
+        Ok(json!({"renumbered": done, "problems": problems}))
+    }
+
     /// Renames a library group (every document in it); each change is in the audit trail.
     fn doc_group_rename(&mut self, a: &Value) -> R<Value> {
         let from = s(a, "from")?;

@@ -3,7 +3,7 @@ import { h } from 'preact';
 import { useState } from 'preact/hooks';
 import * as pdfjs from 'pdfjs-dist/build/pdf.js';
 import { call, b64ToBytes } from '../api.js';
-import { useApp, useData, Err, Modal, Pill, monthName, baseName } from '../ui.jsx';
+import { useApp, useData, Err, Modal, Pill, monthName, baseName, durText } from '../ui.jsx';
 import { parseFlightLogger, hoursToHm } from '../flightlogger.js';
 import { pickScans } from '../scan.js';
 
@@ -312,7 +312,7 @@ function MonthSessions({ sims, i }) {
         return (
           <div>
             <b>{s.sim}</b> <span class="small muted">{m.hours == null ? 'no hours recorded' : `${fmt(m.hours)} h · ${m.sessions ?? list.length} sessions${m.source ? ` · from ${m.source === 'F07' ? 'the F07' : 'FlightLogger'}` : ''}`}</span>
-            {m.scheduled_h != null && <div class="small">Scheduled {fmt(m.scheduled_h)} h · downtime {fmt(m.downtime_h)} h{m.sessions_lost ? ` · ${m.sessions_lost} session(s) lost` : ''}</div>}
+            {m.scheduled_h != null && <div class="small">Scheduled {fmt(m.scheduled_h)} h · downtime {durText(m.downtime_h || 0)}{m.sessions_lost ? ` · ${m.sessions_lost} session(s) lost` : ''}</div>}
             {Object.keys(byType).length > 0 && <div class="small" style={{ margin: '4px 0' }}>{Object.entries(byType).sort((a, b) => b[1] - a[1]).map(([t, h]) => <span class="pill off" style={{ marginRight: 4 }}>{t}: {fmt(h)} h</span>)}</div>}
             {list.length > 0 ? (
               <table class="log mini"><thead><tr><th>Date</th><th>Type</th><th class="right">Hours</th></tr></thead>

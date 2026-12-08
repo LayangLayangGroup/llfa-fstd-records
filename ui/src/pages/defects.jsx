@@ -2,7 +2,7 @@ import { h } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { call } from '../api.js';
 import { genF08 } from '../forms.js';
-import { useApp, useData, Err, Modal, Field, Input, Area, Select, SimSwitch, Pill, RecStatus, dmy, dmyhm, rid, todayIso, simShort, monthName } from '../ui.jsx';
+import { useApp, useData, Err, Modal, Field, Input, Area, Select, SimSwitch, Pill, RecStatus, dmy, dmyhm, rid, todayIso, simShort, monthName, durText, DurationInput } from '../ui.jsx';
 import { F08AModal, FormRecords, updateRegisterToast } from './month.jsx';
 import { GenerateFooter, getMaster, saveGenerated, sealInfo, attachSigned, openRecord } from '../formsui.jsx';
 
@@ -76,7 +76,7 @@ function DefectModal({ id, onClose, onChanged }) {
   const simRow = sims.find((s) => s.id === d.sim_id);
   const RO = closed ? { disabled: true } : {};
   return (
-    <Modal wide title={`${d.id} · ${d.sim_id}`} sub={`${SEV[d.severity]} · ${IMPACT[d.impact][1]} · raised ${dmyhm(d.raised_at)} by ${d.reported_by}`} onClose={onClose}
+    <Modal wide title={`${d.id}${d.former_id ? ` (was ${d.former_id})` : ''} · ${d.sim_id}`} sub={`${SEV[d.severity]} · ${IMPACT[d.impact][1]} · raised ${dmyhm(d.raised_at)} by ${d.reported_by}`} onClose={onClose}
       note={closed ? 'Closed defect records are locked. Raise a new defect if the fault comes back.' : 'Closing needs Section 2 and 3 filled in; CAAM ref is required where notification applies.'}
       footer={[
         <button class="btn" onClick={() => setGen(true)}>Generate F08</button>,
@@ -107,7 +107,7 @@ function DefectModal({ id, onClose, onChanged }) {
       </div>
       <h3>Section 3 · Close / release to training</h3>
       <div class="form3">
-        <Field label="Downtime hours" hint="Technical downtime; feeds the F07"><input class="i" type="number" min="0" step="0.25" value={f.downtime_h ?? ''} onInput={(e) => set('downtime_h')(e.currentTarget.value)} {...RO} /></Field>
+        <Field label="Downtime" hint={`Technical downtime (hours and minutes); feeds the F07.${f.downtime_h != null && f.downtime_h !== '' ? ` Now: ${durText(f.downtime_h)}` : ''}`}><DurationInput value={f.downtime_h} onChange={set('downtime_h')} disabled={closed} /></Field>
         <Field label="Back to serviceable"><input class="i" type="datetime-local" value={f.back_in_service || ''} onChange={(e) => set('back_in_service')(e.currentTarget.value)} {...RO} /></Field>
         <Field label="Released by"><Input value={f.released_by} onInput={set('released_by')} {...RO} /></Field>
         <Field label="Released to training?"><Select value={f.released ? 'y' : 'n'} onChange={(v) => set('released')(v === 'y')} options={[['y', 'Yes'], ['n', 'No']]} {...RO} /></Field>
@@ -188,10 +188,10 @@ export default function Defects({ params = {}, embedded, sim: simProp, month, on
             {data?.length === 0 && <tr><td colSpan={9} class="empty">No defects recorded. Raise one as soon as a fault is found, however small.</td></tr>}
             {data?.map((d) => (
               <tr class="click" onClick={() => setOpen(d.id)}>
-                <td class="nowrap"><b>{d.id}</b></td>{!embedded && <td>{simShort(d.sim_id)}</td>}<td class="nowrap small">{dmy(d.raised_at)}</td><td>{d.description}</td><td>{SEV[d.severity]}</td>
+                <td class="nowrap"><b>{d.id}</b>{d.former_id && <div class="small muted">was {d.former_id}</div>}</td>{!embedded && <td>{simShort(d.sim_id)}</td>}<td class="nowrap small">{dmy(d.raised_at)}</td><td>{d.description}</td><td>{SEV[d.severity]}</td>
                 <td><Pill kind={IMPACT[d.impact][0]}>{IMPACT[d.impact][1]}</Pill></td>
                 <td>{d.caam_required ? (d.caam_ref ? 'Notified' : <Pill kind="warn">Pending</Pill>) : 'No'}</td>
-                <td class="num">{d.downtime_h != null ? `${d.downtime_h} h` : ''}</td>
+                <td class="num nowrap">{durText(d.downtime_h)}</td>
                 <td><Pill kind={STATUS[d.status][0]}>{STATUS[d.status][1]}</Pill>{d.closed_date && <div class="small muted">{dmy(d.closed_date)}</div>}</td>
               </tr>
             ))}

@@ -7,6 +7,35 @@ export const useApp = () => useContext(Ctx);
 
 // ---------- formatting ----------
 export const dmy = (iso) => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : iso || '');
+/** Hours as plain words: 0.25 -> "15 min", 1 -> "1 h", 1.5 -> "1 h 30 min". Internally FRS keeps decimal hours. */
+export const durText = (h) => {
+  if (h == null || h === '') return '';
+  const mins = Math.round((Number(h) || 0) * 60);
+  if (mins === 0) return '0 min';
+  const hh = Math.floor(mins / 60), mm = mins % 60;
+  return [hh ? `${hh} h` : '', mm ? `${mm} min` : ''].filter(Boolean).join(' ');
+};
+
+/** Hours + minutes entry for a duration; gives decimal hours to onChange (or '' when empty). */
+export function DurationInput({ value, onChange, disabled }) {
+  const empty = value == null || value === '';
+  const mins = empty ? 0 : Math.round((Number(value) || 0) * 60);
+  const hh = Math.floor(mins / 60), mm = mins % 60;
+  const put = (H, M) => onChange(Math.round(((Number(H) || 0) + (Number(M) || 0) / 60) * 10000) / 10000);
+  const opts = Array.from({ length: 12 }, (_, i) => i * 5);
+  if (!opts.includes(mm)) opts.push(mm);
+  return (
+    <div class="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+      <input class="i" type="number" min="0" step="1" style={{ width: 70 }} value={empty ? '' : hh} disabled={disabled} onInput={(e) => put(e.currentTarget.value, mm)} />
+      <span class="small muted">h</span>
+      <select class="i" style={{ width: 80 }} value={mm} disabled={disabled} onChange={(e) => put(hh, e.currentTarget.value)}>
+        {opts.sort((a, b) => a - b).map((m) => <option value={m}>{m}</option>)}
+      </select>
+      <span class="small muted">min</span>
+    </div>
+  );
+}
+
 export const dmyhm = (iso) => (iso && iso.length >= 16 ? `${dmy(iso)} ${iso.slice(11, 16)}` : dmy(iso));
 export const rid = (id) => (id ? `R${String(id).padStart(6, '0')}` : '');
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];

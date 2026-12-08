@@ -31,6 +31,14 @@ export const hm = (h) => {
   const mins = Math.round((Number(h) || 0) * 60);
   return `${Math.floor(mins / 60)}:${String(mins % 60).padStart(2, '0')}`;
 };
+/** 0.25 -> "15 min", 1.5 -> "1 h 30 min" */
+const dur = (h) => {
+  if (h == null || h === '') return '';
+  const mins = Math.round((Number(h) || 0) * 60);
+  if (mins === 0) return '0 min';
+  const hh = Math.floor(mins / 60), mm = mins % 60;
+  return [hh ? `${hh} h` : '', mm ? `${mm} min` : ''].filter(Boolean).join(' ');
+};
 const pct = (v) => (v == null || !isFinite(v) ? '-' : Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1));
 
 class Writer {
@@ -272,7 +280,7 @@ export async function genF08(o) {
   const d = o.defect;
   w.tick(o.simShort === 'SEP' ? 329.3 : 223.3, 180);
   w.blank(222, 187.5, 284, 198.5);
-  w.at(d.id, 224, 196.2, 9.5, { font: bold });
+  w.at(d.former_id ? `${d.id}  (was ${d.former_id})` : d.id, 224, 196.2, 9.5, { font: bold });
   w.left(d.reported_by, 224, 213.2, 225.2, 9, 350);
   w.left(dmyhm(d.raised_at), 224, 225.2, 238.2, 9, 350);
   const src = (d.source || '').toLowerCase();
@@ -305,7 +313,7 @@ export async function genF08(o) {
   two(d.performed_by, 500.8, 513.8);
   two(dmyhm(d.action_at), 513.8, 526.2);
   if (d.ccs_required) w.at(`Configuration change - LLFA-SIM-F05 CCS ref: ${d.ccs_ref || 'TBC'}`, 120, 556, 8.5, { font: bold, maxW: 450 });
-  if (d.status === 'C' || d.downtime_h != null) w.left(d.downtime_h != null ? `${hm(d.downtime_h)} hr (${Number(d.downtime_h)} h)` : '', 168, 606.2, 619.2, 9, 300);
+  if (d.status === 'C' || d.downtime_h != null) w.left(d.downtime_h != null ? dur(d.downtime_h) : '', 168, 606.2, 619.2, 9, 300);
   w.tick({ O: 166.6, C: 201.2, D: 240.8 }[d.status] ?? 166.6, 627);
   if (d.status === 'D') {
     w.at(d.deferral_reason, 311, 630.5, 7, { maxW: 50 });
@@ -352,7 +360,7 @@ export async function genF08A(o) {
         d.description,
         d.impact,
         d.caam_required ? 'Y' : 'N',
-        d.downtime_h != null ? hm(d.downtime_h) : '',
+        d.downtime_h != null ? dur(d.downtime_h) : '',
         d.status,
         closedInPeriod ? dmy(d.closed_date) : '',
       ];
@@ -365,8 +373,10 @@ export async function genF08A(o) {
     const sc = [31, 141, 261, 381, 501, 631, 761];
     if (o.signed) w.blank(32, 455, 140, 468);
     const period = o.periodLabel || (o.month ? mmyyyy(o.month) : '');
-    [period, s.opened, s.closed, s.carried, hm(s.downtime_h), s.caam].forEach((v, k) => w.center(String(v), sc[k], sc[k + 1], 454.1, 468.5, k === 0 && period.length > 12 ? 7.5 : 9));
+    [period, s.opened, s.closed, s.carried, dur(s.downtime_h || 0), s.caam].forEach((v, k) => w.center(String(v), sc[k], sc[k + 1], 454.1, 468.5, k === 0 && period.length > 12 ? 7.5 : 9));
     if (o.periodNote) w.at(o.periodNote, 32, 477, 7, { color: GREY });
+    const former = rows.filter((d) => d.former_id).map((d) => `${d.id} = ${d.former_id}`);
+    if (former.length) w.at(`Renumbered per simulator (FRS 2.4.3); F08 filed under the earlier ID: ${former.join(', ')}`, 32, 486, 7, { color: GREY });
     if (!o.signed) {
       w.left(o.compiledName, 185, 508, 533.5, 8.5, 148);
       w.left(o.reviewedName, 185, 533.5, 559, 8.5, 148);

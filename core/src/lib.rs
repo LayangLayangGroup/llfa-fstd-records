@@ -431,6 +431,17 @@ impl App {
             let _ = self.auto_user();
         }
         self.upgrade_f08a_yearly()?;
+        if self.setting("upgrade_defect_ids") != "1" {
+            let res = self.defects_renumber_legacy()?;
+            self.tx(|app| {
+                app.db()?.execute("INSERT OR REPLACE INTO settings(k,v) VALUES('upgrade_defect_ids','1')", []).map_err(e)?;
+                let probs = res["problems"].as_array().map(|p| p.len()).unwrap_or(0);
+                if probs > 0 {
+                    app.log("defect_renumber_problems", "defect", "", res.clone())?;
+                }
+                Ok(())
+            })?;
+        }
         Ok(())
     }
 

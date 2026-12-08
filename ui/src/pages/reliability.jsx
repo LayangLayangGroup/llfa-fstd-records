@@ -4,7 +4,7 @@ import * as pdfjs from 'pdfjs-dist/build/pdf.js';
 import { call, pick, b64ToBytes } from '../api.js';
 import { parseFlightLogger, composeRemarks, hmToHours, hoursToHm } from '../flightlogger.js';
 import { genF07, reliabilityFigures } from '../forms.js';
-import { useApp, useData, Err, Modal, Field, Input, Area, SimSwitch, MonthStepper, RecStatus, Pill, dmy, rid, monthName, baseName } from '../ui.jsx';
+import { useApp, useData, Err, Modal, Field, Input, Area, SimSwitch, MonthStepper, RecStatus, Pill, dmy, rid, monthName, baseName, durText } from '../ui.jsx';
 import { GenerateFooter, getMaster, saveGenerated, sealInfo, openRecord } from '../formsui.jsx';
 import { FormRecords } from './month.jsx';
 
@@ -113,7 +113,7 @@ export default function Reliability({ params = {}, embedded, sim: simProp, month
             <div class="form3">
               <Field label="Scheduled / planned training hours" hint="h:mm"><Input value={f.scheduled} onInput={set('scheduled')} /></Field>
               <Field label="Actual training hours delivered"><Input value={f.actual} onInput={set('actual')} /></Field>
-              <Field label="Downtime hours (unscheduled, technical)" hint={`From defects this month: ${hoursToHm(data.defect_downtime_h)}`}><Input value={f.downtime} onInput={set('downtime')} /></Field>
+              <Field label="Downtime hours (unscheduled, technical)" hint={`h:mm · from defects this month: ${durText(data.defect_downtime_h || 0)}`}><Input value={f.downtime} onInput={set('downtime')} /></Field>
               <Field label="Maintenance hours (scheduled PM / QTG)"><Input value={f.maint} onInput={set('maint')} /></Field>
               <Field label="Total scheduled sessions this month"><input class="i" type="number" min="0" value={f.sessions} onInput={(e) => set('sessions')(e.currentTarget.value)} /></Field>
               <Field label="Sessions cancelled / delayed due to technical defect"><input class="i" type="number" min="0" value={f.lost} onInput={(e) => set('lost')(e.currentTarget.value)} /></Field>

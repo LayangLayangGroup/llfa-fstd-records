@@ -248,6 +248,13 @@ CREATE TRIGGER IF NOT EXISTS users_no_delete BEFORE DELETE ON users
             return Err(format!("Database upgrade (defects) did not keep every defect ({before} before, {after} after)"));
         }
     }
+    // FRS 2.4.3: a defect renumbered to the per-simulator format keeps its earlier ID here.
+    let has_former: i64 = db
+        .query_row("SELECT COUNT(*) FROM pragma_table_info('defects') WHERE name='former_id'", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if has_former == 0 {
+        db.execute_batch("ALTER TABLE defects ADD COLUMN former_id TEXT;").map_err(|e| e.to_string())?;
+    }
     db.execute(
         "INSERT OR REPLACE INTO meta(k,v) VALUES('schema_version', ?1)",
         [SCHEMA_VERSION.to_string()],

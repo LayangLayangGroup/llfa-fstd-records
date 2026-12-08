@@ -826,6 +826,10 @@ impl App {
         Ok((y, start_in(y), start_in(y + 1).pred_opt().unwrap()))
     }
 
+    pub fn defect_prefix_pub(&self, sim: &str) -> R<String> {
+        self.defect_prefix(sim)
+    }
+
     /// The simulator's defect ID prefix: its short name (MEP, SEP, ...).
     fn defect_prefix(&self, sim: &str) -> R<String> {
         let short: String = self.db()?.query_row("SELECT COALESCE(short,'') FROM sims WHERE id=?1", [sim], |r| r.get(0)).map_err(e)?;
@@ -870,7 +874,13 @@ impl App {
         let closed = rows.iter().filter(|d| in_year(&vstr(d, "closed_date"))).count();
         let open_now = rows.iter().filter(|d| vstr(d, "status") != "C").count();
         let carried_in = rows.iter().filter(|d| d["carried_in"] == json!(true)).count();
-        let downtime: f64 = rows.iter().filter(|d| in_year(&vstr(d, "closed_date"))).filter_map(|d| d["downtime_h"].as_f64()).sum::<f64>() + 0.0;
+        // Downtime of every defect on this year's register that was raised or closed in the year
+        let downtime: f64 = rows
+            .iter()
+            .filter(|d| in_year(vstr(d, "raised_at").get(0..10).unwrap_or("")) || in_year(&vstr(d, "closed_date")))
+            .filter_map(|d| d["downtime_h"].as_f64())
+            .sum::<f64>()
+            + 0.0;
         let caam = rows.iter().filter(|d| d["caam_required"].as_i64() == Some(1) && in_year(vstr(d, "raised_at").get(0..10).unwrap_or(""))).count();
         let label = format!("{qy}/{:02}", (qy + 1) % 100);
         Ok(json!({

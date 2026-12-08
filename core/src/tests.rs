@@ -171,6 +171,24 @@ fn full_month_and_tamper_detection() {
     assert_eq!(yearly.as_array().unwrap().len(), 2, "two yearly revisions (one superseded), not the June monthly");
     let cur = ok(&mut app, "record_get", json!({"id": r2["record_id"]}));
     assert!(cur["record"]["rel_path"].as_str().unwrap().replace('\\', "/").contains("03_Defects/Master_Defect_Register/2026-27/"), "{}", cur["record"]["rel_path"]);
+    // Old department-wide IDs take each simulator's own number (FRS 2.4.3), with a linked F08 moved along.
+    {
+        let db = app.db().unwrap();
+        db.execute("INSERT INTO defects(id,year,seq,sim_id,raised_at,description,status,created_at) VALUES('D-2026-090',2026,90,'TRC4000-C172G-31','2026-09-09T10:00','Brake pin','C','2026-09-09T10:00')", []).unwrap();
+    }
+    let f08pdf = base64::engine::general_purpose::STANDARD.encode(b"%PDF-1.7 F08 D-2026-090");
+    let f08 = ok(&mut app, "record_save_generated", json!({"sim": "TRC4000-C172G-31", "rtype": "F08", "period": "2026-09", "date": "2026-09-09", "status": "signed", "b64": f08pdf, "linked_entity": "defect", "linked_id": "D-2026-090"}));
+    let res = app.defects_renumber_legacy().unwrap();
+    let pairs: Vec<(String, String)> = res["renumbered"].as_array().unwrap().iter().map(|p| (p["from"].as_str().unwrap().to_string(), p["to"].as_str().unwrap().to_string())).collect();
+    assert!(pairs.contains(&("D-2026-090".to_string(), "SEP-2026-002".to_string())), "{pairs:?}");
+    assert!(res["problems"].as_array().unwrap().is_empty(), "{res}");
+    let dg = ok(&mut app, "defect_get", json!({"id": "SEP-2026-002"}));
+    assert_eq!(dg["defect"]["former_id"], "D-2026-090");
+    assert_eq!(dg["records"].as_array().unwrap().len(), 1, "the F08 follows the new ID");
+    let rp = ok(&mut app, "record_get", json!({"id": f08["record_id"]}));
+    assert!(rp["record"]["rel_path"].as_str().unwrap().replace('\\', "/").contains("/SEP-2026-002/"), "{}", rp["record"]["rel_path"]);
+    let ints = ok(&mut app, "integrity_check", json!({}));
+    assert_eq!(ints["report"]["ok"], true, "{ints}");
     let f08a_open: i64 = app.db().unwrap().query_row("SELECT COUNT(*) FROM tasks WHERE code='F08A' AND status='open'", [], |r| r.get(0)).unwrap();
     assert_eq!(f08a_open, 0, "no monthly F08A checklist item any more");
 
