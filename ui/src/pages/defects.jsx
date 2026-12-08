@@ -227,7 +227,7 @@ function Register({ sim, regKey, onIssue, onChanged }) {
           <button class="btn primary" onClick={() => onIssue(data.year)}>Issue F08A…</button>
         </div>
       </div>
-      <FormRecords key={`f08a-${data.period}-${regKey}`} sim={sim.id} month={data.period} rtype="F08A" onChanged={onChanged} emptyText={`No F08A issued for ${data.label} yet. It is issued automatically with the next defect, or use Update F08A now.`} />
+      <FormRecords key={`f08a-${data.period}-${regKey}`} sim={sim.id} month={data.period} rtype="F08A" yearly onChanged={onChanged} emptyText={`No F08A issued for ${data.label} yet. It is issued automatically with the next defect, or use Update F08A now.`} />
     </>
   );
 }

@@ -151,9 +151,15 @@ fn full_month_and_tamper_detection() {
     assert_eq!(reg4["summary"]["opened"], 1);
     // Each new F08A revision for the year supersedes the earlier ones, signed or not.
     let rpdf = base64::engine::general_purpose::STANDARD.encode(b"%PDF-1.7 register");
+    // An old monthly F08A for June 2026 (same period key) must never be superseded by the yearly register.
+    let june = ok(&mut app, "record_save_generated", json!({"sim": sim, "rtype": "F07", "period": "2026-06", "date": "2026-07-05", "status": "signed", "b64": rpdf}));
+    app.db().unwrap().execute("UPDATE records SET rtype='F08A' WHERE id=?1", [june["record_id"].as_i64().unwrap()]).unwrap();
     let r1 = ok(&mut app, "record_save_generated", json!({"sim": sim, "rtype": "F08A", "period": "2026-06", "date": "2026-12-01", "status": "signed", "b64": rpdf}));
     let r2 = ok(&mut app, "record_save_generated", json!({"sim": sim, "rtype": "F08A", "period": "2026-06", "date": "2026-12-02", "status": "signed", "b64": rpdf}));
     assert_eq!(ok(&mut app, "record_get", json!({"id": r1["record_id"]}))["record"]["status"], "superseded");
+    assert_eq!(ok(&mut app, "record_get", json!({"id": june["record_id"]}))["record"]["status"], "official", "old monthly F08A untouched");
+    let yearly = ok(&mut app, "records_list", json!({"sim": sim, "rtype": "F08A", "period": "2026-06", "yearly": "1"}));
+    assert_eq!(yearly.as_array().unwrap().len(), 2, "two yearly revisions (one superseded), not the June monthly");
     let cur = ok(&mut app, "record_get", json!({"id": r2["record_id"]}));
     assert!(cur["record"]["rel_path"].as_str().unwrap().replace('\\', "/").contains("03_Defects/Master_Defect_Register/2026-27/"), "{}", cur["record"]["rel_path"]);
     let f08a_open: i64 = app.db().unwrap().query_row("SELECT COUNT(*) FROM tasks WHERE code='F08A' AND status='open'", [], |r| r.get(0)).unwrap();

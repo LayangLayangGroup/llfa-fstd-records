@@ -345,7 +345,8 @@ impl App {
             let prev = if rtype == "F08A" {
                 query(
                     app.db()?,
-                    "SELECT id, signed_copy FROM records WHERE sim_id=?1 AND rtype='F08A' AND period=?2 AND kind='generated' AND status NOT IN ('void','superseded') ORDER BY id DESC",
+                    "SELECT id, signed_copy FROM records WHERE sim_id=?1 AND rtype='F08A' AND period=?2 AND kind='generated' AND status NOT IN ('void','superseded')
+                       AND (rel_path LIKE '%Master_Defect_Register%') ORDER BY id DESC",
                     &[&sim, &period],
                 )?
             } else {
@@ -460,6 +461,12 @@ impl App {
         if let Some(v) = so(a, "period") {
             p.push(Box::new(v));
             sql += &format!(" AND r.period=?{}", p.len());
+        }
+        // Yearly registers (F08A from FRS 2.4) live in their own folder; older monthly F08As do not.
+        match so(a, "yearly").as_deref() {
+            Some("1") | Some("true") => sql += " AND r.rel_path LIKE '%Master_Defect_Register%'",
+            Some("0") | Some("false") => sql += " AND r.rel_path NOT LIKE '%Master_Defect_Register%'",
+            _ => {}
         }
         if let Some(v) = so(a, "from") {
             p.push(Box::new(v));

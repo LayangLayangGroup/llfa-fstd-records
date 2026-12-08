@@ -178,9 +178,9 @@ export function F08AModal({ sim, year, onClose, onDone }) {
 }
 
 /** Generated forms of one type for a month, with "attach signed copy" for blank-form drafts. */
-export function FormRecords({ sim, month, rtype, onChanged, emptyText }) {
+export function FormRecords({ sim, month, rtype, onChanged, emptyText, yearly }) {
   const { toast } = useApp();
-  const { data, reload } = useData('records_list', { sim, period: month, rtype });
+  const { data, reload } = useData('records_list', yearly ? { sim, period: month, rtype, yearly: '1' } : { sim, period: month, rtype });
   const rows = (data || []).filter((r) => r.status !== 'superseded');
   return (
     <div class="tablewrap"><table class="log"><thead><tr><th>Record</th><th>Title</th><th>Filed</th><th>Status</th><th /></tr></thead><tbody>
