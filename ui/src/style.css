@@ -442,3 +442,12 @@ details.menu > summary::after { content: ' ▾'; font-size: 10px; }
 .activity .when { width: 74px; flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 @media (max-width: 1560px) { .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 1300px) { .dash2 { grid-template-columns: 1fr; } }
+
+.annun .title b { white-space: nowrap; }
+.annun .title .go-link { white-space: nowrap; }
+/* Library table fits beside the group list */
+.libgrid { grid-template-columns: 210px minmax(0, 1fr); gap: 18px; }
+.libtable th, .libtable td { padding-left: 9px; padding-right: 9px; }
+.libtable th.doccol { min-width: 190px; width: auto; }
+.libtable th.numcol { min-width: 0; }
+.libtable { width: 100%; }

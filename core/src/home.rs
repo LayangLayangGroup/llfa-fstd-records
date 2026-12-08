@@ -57,14 +57,14 @@ impl App {
             roots.push((sim.clone(), lay.sim_dir(&sim)));
         }
         roots.push(("Department".into(), self.dept()?));
-        let first: Option<String> = self.db()?.query_row("SELECT MIN(activity_date) FROM records WHERE status<>'void'", [], |r| r.get(0)).ok().flatten();
-        let months = match first.as_deref().and_then(|f| dates::parse(f).ok()) {
-            Some(f) => {
-                let t = dates::today();
-                (((t.year() as i64 - f.year() as i64) * 12 + t.month0() as i64 - f.month0() as i64) + 1).max(1)
-            }
-            None => 1,
-        };
+        // Rate of recurring filing (checks, monthly reports, QTG runs, AIRAC, safety) over the last
+        // 12 months or since the checklist started, whichever is shorter. One-off uploads such as the
+        // MQTG, manuals and certificates count in "used now" but not in the rate.
+        let t = dates::today();
+        let start = dates::parse(&format!("{}-01", self.setting("programme_start"))).unwrap_or(t);
+        let from = std::cmp::max(start, t - chrono::Duration::days(365));
+        let months = ((((t.year() - from.year()) * 12) as i64 + t.month0() as i64 - from.month0() as i64) + 1).max(1);
+        const RECURRING: &str = "('F01','F02','F03','F04','F06','SUBJ','F07','F08','F08A','F09','FLOG','QTG','AIRAC','SAFETY','CCS')";
         let mut out = vec![];
         for (name, root) in roots {
             let mut by: std::collections::BTreeMap<String, (u64, u64)> = Default::default();
@@ -78,8 +78,14 @@ impl App {
                 }
             }
             let total: u64 = by.values().map(|v| v.0).sum();
+            let sim_filter = if name == "Department" { "sim_id IS NULL".to_string() } else { format!("sim_id='{}'", name.replace('\'', "")) };
+            let recurring: f64 = self
+                .db()?
+                .query_row(&format!("SELECT COALESCE(SUM(size),0) FROM records WHERE {sim_filter} AND status<>'void' AND rtype IN {RECURRING} AND activity_date>=?1"), [dates::ymd(from)], |r| r.get::<_, i64>(0))
+                .unwrap_or(0) as f64;
+            let rate = recurring / months as f64;
             out.push(json!({"name": name, "path": root.to_string_lossy(), "bytes": total, "files": by.values().map(|v| v.1).sum::<u64>(),
-                "per_month": total as f64 / months as f64, "five_years": total as f64 / months as f64 * 60.0,
+                "per_month": rate, "five_years": total as f64 + rate * 60.0,
                 "folders": by.iter().map(|(k, v)| json!({"name": k, "bytes": v.0, "files": v.1})).collect::<Vec<_>>()}));
         }
         Ok(json!({"months": months, "roots": out}))

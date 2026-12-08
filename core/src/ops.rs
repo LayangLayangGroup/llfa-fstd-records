@@ -1639,7 +1639,7 @@ impl App {
             let last_qtg = query_one(db, "SELECT id, title, activity_date, linked_id FROM records WHERE sim_id=?1 AND rtype='QTG' AND status<>'void' ORDER BY activity_date DESC LIMIT 1", &[&id])?;
             let _ = &prev;
             // Latest F07 on file (not only this or last month), and the last three for a trend
-            let rels = query(db, "SELECT * FROM reliability WHERE sim_id=?1 AND month<=?2 ORDER BY month DESC LIMIT 3", &[&id, &month])?;
+            let rels = query(db, "SELECT * FROM reliability WHERE sim_id=?1 AND month<=?2 AND (COALESCE(scheduled_h,0)>0 OR COALESCE(actual_h,0)>0) ORDER BY month DESC LIMIT 3", &[&id, &month])?;
             let rel = rels.first().cloned();
             let tas: Vec<f64> = rels.iter().filter_map(|r| {
                 let sc = r["scheduled_h"].as_f64()?;
@@ -1652,7 +1652,7 @@ impl App {
             let mqtg = query_one(db, "SELECT id, title, activity_date FROM records WHERE sim_id=?1 AND rtype='MQTG' AND status<>'void' ORDER BY id DESC LIMIT 1", &[&id])?;
             let coming = query(db, "SELECT title, code, due_date, month FROM tasks WHERE sim_id=?1 AND status='open' AND due_date>=?2 AND code<>'WEEKLY' ORDER BY due_date LIMIT 4", &[&id, &tk])?;
             let defects_year: i64 = db.query_row("SELECT COUNT(*) FROM defects WHERE sim_id=?1 AND substr(raised_at,1,4)=?2", params![id, &tk[0..4]], |r| r.get(0)).map_err(e)?;
-            let done_year: i64 = db.query_row("SELECT COUNT(*) FROM tasks WHERE sim_id=?1 AND status<>'open' AND substr(month,1,4)=?2", params![id, &tk[0..4]], |r| r.get(0)).map_err(e)?;
+            let done_year: i64 = db.query_row("SELECT COUNT(*) FROM tasks WHERE sim_id=?1 AND status<>'open' AND substr(month,1,4)=?2 AND due_date<?3", params![id, &tk[0..4], tk], |r| r.get(0)).map_err(e)?;
             let due_year: i64 = db.query_row("SELECT COUNT(*) FROM tasks WHERE sim_id=?1 AND substr(month,1,4)=?2 AND due_date<?3", params![id, &tk[0..4], tk], |r| r.get(0)).map_err(e)?;
             sims.push(json!({
                 "sim": sim, "days_left": days_left, "service": service, "open_defects": open,

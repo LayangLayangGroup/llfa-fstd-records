@@ -63,7 +63,7 @@ function Panel({ s, onOpen }) {
       <dl class="facts">
         <div><dt>Latest F07</dt><dd>{s.reliability ? `${monthName(s.reliability.month)} · ${fmtH(s.reliability.actual_h)} h, ${s.reliability.sessions ?? 0} sessions` : 'None yet'}</dd></div>
         <div><dt>Availability (3 F07)</dt><dd>{s.ta3 == null ? '-' : pct(s.ta3)}</dd></div>
-        <div><dt>Next QTG</dt><dd>{s.next_qtg ? `${(/Q\d.*$/.exec(s.next_qtg.title) || [''])[0]} · due ${dmy(s.next_qtg.due_date)}`.replace(/^ · /, '') : '-'}</dd></div>
+        <div><dt>{s.next_qtg && s.next_qtg.due_date < todayIso() ? 'QTG overdue' : 'Next QTG'}</dt><dd>{s.next_qtg ? `${(/Q\d.*$/.exec(s.next_qtg.title) || [''])[0]} · ${s.next_qtg.due_date < todayIso() ? 'was due' : 'due'} ${dmy(s.next_qtg.due_date)}`.replace(/^ · /, '') : '-'}</dd></div>
         <div><dt>MQTG</dt><dd>{s.mqtg ? `${s.mqtg.title.slice(0, 34)}` : 'Not filed'}</dd></div>
         <div><dt>AIRAC loaded</dt><dd>{s.last_airac ? `${s.last_airac.cycle} on ${dmy(s.last_airac.installed_on)}` : 'Not recorded'}</dd></div>
         <div><dt>CoQ / UAC valid to</dt><dd>{dmy(sim.valid_until) || '-'}</dd></div>
