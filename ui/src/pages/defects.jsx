@@ -29,7 +29,7 @@ function RaiseModal({ onClose, onDone, simFixed, onRegister }) {
       <Err msg={err} />
       <div class="form3">
         <Field label="Simulator"><Select value={f.sim} onChange={set('sim')} options={sims.map((s) => [s.id, s.label])} /></Field>
-        <Field label="Date / time raised"><input class="i" type="datetime-local" value={f.raised_at} onChange={(e) => set('raised_at')(e.currentTarget.value)} /></Field>
+        <Field label="Date / time raised" hint="Check AM / PM against the paper form"><input class="i" type="datetime-local" value={f.raised_at} onChange={(e) => set('raised_at')(e.currentTarget.value)} /></Field>
         <Field label="Reported by (name / position)" hint="Section 1 is completed by the Flight Instructor"><Input value={f.reported_by} onInput={set('reported_by')} placeholder="Capt. ... / Instructor" /></Field>
         <Field label="Source"><Select value={f.source} onChange={set('source')} options={['Flight Session', 'Daily', 'Weekly', 'Monthly', '3-6 Month', 'QTG', 'Other']} /></Field>
         <Field label="Severity"><Select value={f.severity} onChange={set('severity')} options={[['S', 'Severe (S)'], ['M', 'Moderate (M)'], ['m', 'Minor (m)']]} /></Field>
@@ -50,6 +50,7 @@ function DefectModal({ id, onClose, onChanged }) {
   const [f, setF] = useState(null);
   const [err, setErr] = useState('');
   const [gen, setGen] = useState(false);
+  const [fix, setFix] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (data) setF({ ...data.defect, caam_required: !!data.defect.caam_required, ccs_required: !!data.defect.ccs_required, released: data.defect.released == null ? true : !!data.defect.released, performed_by: data.defect.performed_by || user.full_name, released_by: data.defect.released_by || user.full_name });
@@ -79,6 +80,7 @@ function DefectModal({ id, onClose, onChanged }) {
     <Modal wide title={`${d.id}${d.former_id ? ` (was ${d.former_id})` : ''} · ${d.sim_id}`} sub={`${SEV[d.severity]} · ${IMPACT[d.impact][1]} · raised ${dmyhm(d.raised_at)} by ${d.reported_by}`} onClose={onClose}
       note={closed ? 'Closed defect records are locked. Raise a new defect if the fault comes back.' : 'Closing needs Section 2 and 3 filled in; CAAM ref is required where notification applies.'}
       footer={[
+        <button class="btn" onClick={() => setFix(true)} title="Correct any entry so it matches the signed paper F08; the change and its reason go into the audit trail">Correct to match paper F08…</button>,
         <button class="btn" onClick={() => setGen(true)}>Generate F08</button>,
         !closed && <button class="btn" onClick={() => save(d.status)}>Save</button>,
         !closed && <button class="btn" onClick={() => save('D')}>Defer</button>,
@@ -88,6 +90,7 @@ function DefectModal({ id, onClose, onChanged }) {
       <Err msg={err} />
       <div class="row" style={{ marginBottom: 10 }}><Pill kind={STATUS[d.status][0]}>{STATUS[d.status][1]}</Pill><Pill kind={IMPACT[d.impact][0]}>{IMPACT[d.impact][1]}</Pill>{d.caam_required ? <Pill kind={d.caam_ref ? 'go' : 'warn'}>CAAM {d.caam_ref || 'notification not recorded'}</Pill> : null}</div>
       <h3>Section 1 · Open</h3>
+      <p class="small" style={{ margin: '0 0 8px' }}>Raised <b>{dmyhm(d.raised_at)}</b> · reported by <b>{d.reported_by}</b>{d.source ? ` · ${d.source}` : ''} <span class="muted">(to change these, use Correct to match paper F08)</span></p>
       <div class="form3">
         <Field label="Description" full><Area value={f.description} onInput={set('description')} rows={2} {...RO} /></Field>
         <Field label="System / area"><Input value={f.system} onInput={set('system')} {...RO} /></Field>
@@ -129,6 +132,83 @@ function DefectModal({ id, onClose, onChanged }) {
       {gen && (
         <F08Gen d={d} simRow={simRow} onClose={() => setGen(false)} onDone={reload} />
       )}
+      {fix && <CorrectModal d={d} onClose={() => setFix(false)} onDone={() => { reload(); onChanged(); if (simRow) updateRegisterToast(simRow, [d.raised_at, todayIso()], user, toast).then(() => onChanged()); }} />}
+    </Modal>
+  );
+}
+
+const SOURCES = ['Flight Session', 'Daily', 'Weekly', 'Monthly', '3-6 Month', 'QTG', 'Other'];
+const dt16 = (v) => (v ? String(v).slice(0, 16) : '');
+
+/** Corrects a defect (open or closed) so FRS matches the signed paper F08. Needs a reason; audit-logged. */
+function CorrectModal({ d, onClose, onDone }) {
+  const { toast } = useApp();
+  const [f, setF] = useState({
+    raised_at: dt16(d.raised_at), reported_by: d.reported_by || '', source: d.source || '', severity: d.severity, impact: d.impact,
+    description: d.description || '', system: d.system || '', caam_required: !!d.caam_required, caam_ref: d.caam_ref || '', caam_date: d.caam_date || '',
+    corrective: d.corrective || '', parts: d.parts || '', performed_by: d.performed_by || '', action_at: dt16(d.action_at),
+    downtime_h: d.downtime_h, back_in_service: dt16(d.back_in_service), released_by: d.released_by || '',
+  });
+  const [reason, setReason] = useState('Correction to match the signed paper F08');
+  const [err, setErr] = useState('');
+  const set = (k) => (v) => setF({ ...f, [k]: v });
+  const order = (() => {
+    const r = f.raised_at, a = f.action_at, b = f.back_in_service;
+    if (r && a && a < r) return 'The action time is before the raised time. Check AM / PM.';
+    if (r && b && b < r) return 'Back to serviceable is before the raised time. Check AM / PM.';
+    if (a && b && b < a) return 'Back to serviceable is before the action time.';
+    return '';
+  })();
+  const submit = async () => {
+    setErr('');
+    const fields = {};
+    for (const [k, v] of Object.entries(f)) {
+      const old = ['raised_at', 'action_at', 'back_in_service'].includes(k) ? dt16(d[k]) : k === 'caam_required' ? !!d[k] : d[k] ?? '';
+      if (v !== old && !(v === '' && old == null) && !(k === 'downtime_h' && Number(v) === Number(d[k]) && d[k] != null)) fields[k] = v;
+    }
+    if (!Object.keys(fields).length) { setErr('Nothing was changed'); return; }
+    try {
+      await call('defect_correct', { id: d.id, fields, reason });
+      toast(`${d.id} corrected (${Object.keys(fields).length} entr${Object.keys(fields).length === 1 ? 'y' : 'ies'}). Generate the F08 again if you need a new copy.`);
+      onDone();
+      onClose();
+    } catch (e) { setErr(e.message); }
+  };
+  const closed = d.status === 'C';
+  return (
+    <Modal wide title={`Correct ${d.id} to match the paper F08`} sub="Type each entry exactly as on the signed form. The old and new values and your reason go into the audit trail; the Defect ID stays." onClose={onClose}
+      footer={[<button class="btn" onClick={onClose}>Cancel</button>, <button class="btn primary" disabled={!!order} onClick={submit}>Save correction</button>]}>
+      <Err msg={err || order} />
+      <h3>Section 1 · Open</h3>
+      <div class="form3">
+        <Field label="Date / time raised" hint="Check AM / PM against the paper form (11:25 AM is morning, 11:25 PM is night)"><input class="i" type="datetime-local" value={f.raised_at} onChange={(e) => set('raised_at')(e.currentTarget.value)} /></Field>
+        <Field label="Reported by (name / position)"><Input value={f.reported_by} onInput={set('reported_by')} /></Field>
+        <Field label="Source"><Select value={f.source} onChange={set('source')} options={SOURCES.includes(f.source) || !f.source ? SOURCES : [f.source, ...SOURCES]} /></Field>
+        <Field label="Severity"><Select value={f.severity} onChange={set('severity')} options={[['S', 'Severe (S)'], ['M', 'Moderate (M)'], ['m', 'Minor (m)']]} /></Field>
+        <Field label="Immediate impact"><Select value={f.impact} onChange={set('impact')} options={[['G', 'Grounded'], ['L', 'Usable with limitation'], ['N', 'No impact']]} /></Field>
+        <Field label="CAAM notification"><label class="f check"><input type="checkbox" checked={f.caam_required} onChange={(e) => set('caam_required')(e.currentTarget.checked)} /><span>Required</span></label></Field>
+        {f.caam_required && <><Field label="Notification ref."><Input value={f.caam_ref} onInput={set('caam_ref')} /></Field><Field label="Date notified"><input class="i" type="date" value={f.caam_date} onChange={(e) => set('caam_date')(e.currentTarget.value)} /></Field><span /></>}
+        <Field label="Description" full><Area value={f.description} onInput={set('description')} rows={2} /></Field>
+        <Field label="System / equipment / area" full><Input value={f.system} onInput={set('system')} /></Field>
+      </div>
+      {(closed || d.corrective || d.action_at) && (
+        <>
+          <h3>Section 2 · Corrective action</h3>
+          <div class="form3">
+            <Field label="Corrective action taken" full><Area value={f.corrective} onInput={set('corrective')} rows={2} /></Field>
+            <Field label="Parts / consumables"><Input value={f.parts} onInput={set('parts')} /></Field>
+            <Field label="Performed by"><Input value={f.performed_by} onInput={set('performed_by')} /></Field>
+            <Field label="Date / time of action"><input class="i" type="datetime-local" value={f.action_at} onChange={(e) => set('action_at')(e.currentTarget.value)} /></Field>
+          </div>
+          <h3>Section 3 · Close</h3>
+          <div class="form3">
+            <Field label="Downtime"><DurationInput value={f.downtime_h} onChange={set('downtime_h')} /></Field>
+            <Field label="Back to serviceable"><input class="i" type="datetime-local" value={f.back_in_service} onChange={(e) => set('back_in_service')(e.currentTarget.value)} /></Field>
+            <Field label="Released by"><Input value={f.released_by} onInput={set('released_by')} /></Field>
+          </div>
+        </>
+      )}
+      <Field label="Reason for the correction" full><Input value={reason} onInput={setReason} /></Field>
     </Modal>
   );
 }

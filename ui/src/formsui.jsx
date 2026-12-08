@@ -19,7 +19,7 @@ export const RTYPE_OPTIONS = [
   ['OTHER', 'Other evidence'],
 ];
 
-const VERSION = '2.4.3';
+const VERSION = '2.4.4';
 
 async function sha256hex(bytes) {
   try {

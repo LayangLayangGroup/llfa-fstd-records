@@ -78,6 +78,7 @@ impl App {
             "defect_get" => self.defect_get(a),
             "defect_create" => self.defect_create(a),
             "defect_update" => self.defect_update(a),
+            "defect_correct" => self.defect_correct(a),
             "defect_register" => self.defect_register(a),
             // reliability
             "reliability_get" => self.reliability_get(a),
@@ -342,7 +343,13 @@ impl App {
             // Earlier unsigned versions of the same form are superseded (kept on file).
             // The F08A is one living register per qualification year: each new revision
             // supersedes every earlier one for that year, signed or not.
-            let prev = if rtype == "F08A" {
+            let prev = if rtype == "F08" && linked_id.is_some() {
+                query(
+                    app.db()?,
+                    "SELECT id, signed_copy FROM records WHERE sim_id=?1 AND rtype='F08' AND kind='generated' AND linked_id=?2 AND status NOT IN ('void','superseded') ORDER BY id DESC",
+                    &[&sim, &linked_id.clone().unwrap_or_default()],
+                )?
+            } else if rtype == "F08A" {
                 query(
                     app.db()?,
                     "SELECT id, signed_copy FROM records WHERE sim_id=?1 AND rtype='F08A' AND period=?2 AND kind='generated' AND status NOT IN ('void','superseded')
@@ -379,7 +386,8 @@ impl App {
                 let pid = p["id"].as_i64().unwrap();
                 app.db()?.execute("UPDATE records SET status='superseded', superseded_by=?1 WHERE id=?2", params![id, pid]).map_err(e)?;
                 app.log("record_superseded", "record", &pid.to_string(), json!({"by": id}))?;
-                if let Some(sc) = p["signed_copy"].as_i64() {
+                // A wet-signed scan of an earlier F08 stays current: it is the paper record.
+                if let Some(sc) = p["signed_copy"].as_i64().filter(|_| rtype != "F08") {
                     app.db()?.execute("UPDATE records SET status='superseded', superseded_by=?1 WHERE id=?2 AND status NOT IN ('void','superseded')", params![id, sc]).map_err(e)?;
                     app.log("record_superseded", "record", &sc.to_string(), json!({"by": id}))?;
                 }
@@ -777,6 +785,7 @@ impl App {
             }
             parse(&vstr(&merged, "back_in_service"))?;
         }
+        self.check_defect_times(&merged)?;
         if new_status == "D" && vstr(&merged, "deferral_reason").trim().is_empty() {
             return Err("Give the deferral reason".into());
         }
@@ -808,6 +817,118 @@ impl App {
             }
             Ok(json!({"ok": true, "status": new_status}))
         })
+    }
+
+    /// Corrects a defect's entries so they match the signed paper F08, open or closed.
+    /// Needs a reason; the before/after values go into the audit trail. The ID stays.
+    fn defect_correct(&mut self, a: &Value) -> R<Value> {
+        let id = s(a, "id")?;
+        let reason = s(a, "reason")?.trim().to_string();
+        if reason.len() < 5 {
+            return Err("Give the reason for the correction".into());
+        }
+        let d = query_one(self.db()?, "SELECT * FROM defects WHERE id=?1", &[&id])?.ok_or("Defect not found")?;
+        let f = a.get("fields").and_then(|v| v.as_object()).ok_or("Missing fields")?.clone();
+        const ALLOWED: &[&str] = &[
+            "raised_at", "reported_by", "source", "severity", "description", "system", "impact", "caam_required", "caam_ref", "caam_date",
+            "corrective", "parts", "performed_by", "action_at", "ccs_required", "ccs_ref", "downtime_h", "back_in_service", "released", "release_reason", "released_by",
+        ];
+        let mut merged = d.clone();
+        let mut before = serde_json::Map::new();
+        let mut after = serde_json::Map::new();
+        for (k, v) in &f {
+            if !ALLOWED.contains(&k.as_str()) {
+                return Err(format!("Field cannot be corrected: {k}"));
+            }
+            let old = &d[k.as_str()];
+            let same = old == v || (old.is_null() && v.as_str() == Some("")) || (old.as_f64().is_some() && v.as_f64() == old.as_f64()) || (old.as_i64().is_some() && (v.as_bool().map(|b| b as i64) == old.as_i64()));
+            if !same {
+                before.insert(k.clone(), old.clone());
+                after.insert(k.clone(), v.clone());
+            }
+            merged[k] = v.clone();
+        }
+        if after.is_empty() {
+            return Err("Nothing was changed".into());
+        }
+        if !["S", "M", "m"].contains(&vstr(&merged, "severity").as_str()) {
+            return Err("Severity must be S, M or m".into());
+        }
+        if !["G", "L", "N"].contains(&vstr(&merged, "impact").as_str()) {
+            return Err("Impact must be G, L or N".into());
+        }
+        let raised = vstr(&merged, "raised_at");
+        let rd = parse(raised.get(0..10).unwrap_or(""))?;
+        let sim = vstr(&d, "sim_id");
+        let (qy, _, _) = self.qyear_of(&sim, rd)?;
+        if d["year"].as_i64() != Some(qy as i64) {
+            return Err(format!("{id} belongs to qualification year {}/{:02}. A date in another qualification year needs a new defect.", d["year"].as_i64().unwrap_or(0), (d["year"].as_i64().unwrap_or(0) + 1) % 100));
+        }
+        self.check_defect_times(&merged)?;
+        if vstr(&d, "status") == "C" {
+            for (k, label) in [("corrective", "Corrective action taken"), ("performed_by", "Performed by"), ("action_at", "Date / time of action"), ("back_in_service", "Date back to serviceable"), ("released_by", "Released by")] {
+                if vstr(&merged, k).trim().is_empty() {
+                    return Err(format!("A closed defect needs: {label}"));
+                }
+            }
+        }
+        self.tx(|app| {
+            for (k, v) in &after {
+                let val: rusqlite::types::Value = match v {
+                    Value::Bool(b) => (*b as i64).into(),
+                    Value::Number(n) => {
+                        if k == "downtime_h" {
+                            rusqlite::types::Value::Real(n.as_f64().unwrap_or(0.0))
+                        } else {
+                            rusqlite::types::Value::Integer(n.as_f64().unwrap_or(0.0) as i64)
+                        }
+                    }
+                    Value::Null => rusqlite::types::Value::Null,
+                    _ => {
+                        let t = v.as_str().unwrap_or("").to_string();
+                        if k == "downtime_h" {
+                            if t.trim().is_empty() {
+                                rusqlite::types::Value::Null
+                            } else {
+                                t.trim().parse::<f64>().map(rusqlite::types::Value::Real).map_err(|_| "Downtime must be a number".to_string())?
+                            }
+                        } else if t.is_empty() {
+                            rusqlite::types::Value::Null
+                        } else {
+                            t.into()
+                        }
+                    }
+                };
+                app.db()?.execute(&format!("UPDATE defects SET {k}=?1 WHERE id=?2"), params![val, id]).map_err(e)?;
+            }
+            if vstr(&d, "status") == "C" {
+                let closed = vstr(&merged, "back_in_service").get(0..10).unwrap_or("").to_string();
+                app.db()?.execute("UPDATE defects SET closed_date=?1 WHERE id=?2", params![closed, id]).map_err(e)?;
+            }
+            app.db()?.execute("UPDATE defects SET year=?1, updated_at=?2 WHERE id=?3", params![qy, dates::now_ts(), id]).map_err(e)?;
+            app.log("defect_corrected", "defect", &id, json!({"reason": reason, "before": before, "after": after}))?;
+            Ok(json!({"ok": true, "changed": after.keys().collect::<Vec<_>>()}))
+        })
+    }
+
+    /// Times on a defect must run in order: raised, then action, then back in service.
+    fn check_defect_times(&self, d: &Value) -> R<()> {
+        let t = |k: &str| {
+            let v = vstr(d, k);
+            if v.len() >= 16 { v[0..16].to_string() } else if v.len() >= 10 { format!("{}T00:00", &v[0..10]) } else { String::new() }
+        };
+        let (raised, action, back) = (t("raised_at"), t("action_at"), t("back_in_service"));
+        let show = |x: &str| format!("{}/{}/{} {}", &x[8..10], &x[5..7], &x[0..4], &x[11..16]);
+        if !action.is_empty() && !raised.is_empty() && action < raised {
+            return Err(format!("The action time ({}) is before the defect was raised ({}). Check the raised date and time (AM/PM).", show(&action), show(&raised)));
+        }
+        if !back.is_empty() && !raised.is_empty() && back < raised {
+            return Err(format!("Back to serviceable ({}) is before the defect was raised ({}). Check the dates and times (AM/PM).", show(&back), show(&raised)));
+        }
+        if !back.is_empty() && !action.is_empty() && back < action {
+            return Err(format!("Back to serviceable ({}) is before the action time ({}).", show(&back), show(&action)));
+        }
+        Ok(())
     }
 
     /// Qualification year that contains `d` for one simulator: (start year, first day, last day).

@@ -189,6 +189,16 @@ fn full_month_and_tamper_detection() {
     assert!(rp["record"]["rel_path"].as_str().unwrap().replace('\\', "/").contains("/SEP-2026-002/"), "{}", rp["record"]["rel_path"]);
     let ints = ok(&mut app, "integrity_check", json!({}));
     assert_eq!(ints["report"]["ok"], true, "{ints}");
+    // Correcting a defect to match the paper form: needs a reason, keeps times in order, is logged.
+    assert!(err(&mut app, "defect_correct", json!({"id": "SEP-2026-002", "fields": {"raised_at": "2026-09-09T11:25"}, "reason": ""})).contains("reason"));
+    ok(&mut app, "defect_update", json!({"id": "SEP-2026-001", "fields": {"corrective": "Fixed", "performed_by": "S", "action_at": "2026-11-20T11:30", "back_in_service": "2026-11-20T11:35", "released_by": "S", "downtime_h": 0.25, "released": true}, "status": "C"}));
+    let e1 = err(&mut app, "defect_correct", json!({"id": "SEP-2026-001", "fields": {"raised_at": "2026-11-20T23:25"}, "reason": "Match the signed F08"}));
+    assert!(e1.contains("before the defect was raised"), "{e1}");
+    ok(&mut app, "defect_correct", json!({"id": "SEP-2026-001", "fields": {"raised_at": "2026-11-20T11:25", "reported_by": "Capt. Mardiana"}, "reason": "Match the signed F08"}));
+    let dc = ok(&mut app, "defect_get", json!({"id": "SEP-2026-001"}));
+    assert_eq!(dc["defect"]["raised_at"], "2026-11-20T11:25");
+    assert!(dc["events"].as_array().unwrap().iter().any(|e| e["action"] == "defect_corrected"));
+    assert!(err(&mut app, "defect_correct", json!({"id": "SEP-2026-001", "fields": {"raised_at": "2026-04-01T09:00"}, "reason": "Match the signed F08"})).contains("qualification year"));
     let f08a_open: i64 = app.db().unwrap().query_row("SELECT COUNT(*) FROM tasks WHERE code='F08A' AND status='open'", [], |r| r.get(0)).unwrap();
     assert_eq!(f08a_open, 0, "no monthly F08A checklist item any more");
 
