@@ -279,8 +279,10 @@ export async function genF08(o) {
   const w = new Writer(doc.getPages()[0], font, bold);
   const d = o.defect;
   w.tick(o.simShort === 'SEP' ? 329.3 : 223.3, 180);
-  w.blank(222, 187.5, 284, 198.5);
-  w.at(d.former_id ? `${d.id}  (was ${d.former_id})` : d.id, 224, 196.2, 9.5, { font: bold });
+  // The whole Defect ID cell is cleared: the printed hint ("Format: D-[Year]-...") is the old format.
+  w.blank(221.6, 188.4, 578.2, 198.5);
+  w.at(d.id, 224, 196.2, 9.5, { font: bold });
+  if (d.former_id) w.at(`(earlier ID ${d.former_id}, renumbered per simulator)`, 224 + bold.widthOfTextAtSize(d.id, 9.5) + 8, 196.2, 8, { color: GREY });
   w.left(d.reported_by, 224, 213.2, 225.2, 9, 350);
   w.left(dmyhm(d.raised_at), 224, 225.2, 238.2, 9, 350);
   const src = (d.source || '').toLowerCase();
