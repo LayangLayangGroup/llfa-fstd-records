@@ -23,7 +23,7 @@ export function ScanPages({ title, onClose, onDone }) {
   };
   const move = (i, d) => { const p = [...pages]; const [x] = p.splice(i, 1); p.splice(i + d, 0, x); setPages(p); };
   return (
-    <Modal wide title={`Scan - ${title}`} sub="Put the sheet on the scanner and press Scan page. Your scanner's own window opens: for forms, choose Custom Settings (or "Adjust the quality") and set greyscale, 200 dpi. Scan each page in order; they are joined into one PDF." onClose={onClose}
+    <Modal wide title={`Scan - ${title}`} sub="Put the sheet on the scanner and press Scan page. Your scanner's own window opens: for forms, choose Custom Settings (or 'Adjust the quality') and set greyscale, 200 dpi. Scan each page in order; they are joined into one PDF." onClose={onClose}
       footer={[<button class="btn" onClick={onClose}>Cancel</button>, <button class="btn primary" disabled={busy || !pages.length} onClick={() => { onDone(pages.map((p) => p.path)); onClose(); }}>{`Use ${pages.length} page${pages.length === 1 ? '' : 's'}`}</button>]}>
       <Err msg={err} />
       <div class="row" style={{ marginBottom: 10 }}>
