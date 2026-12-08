@@ -1,0 +1,29 @@
+LLFA FSTD Records System (FRS)
+Layang Layang Flying Academy Sdn. Bhd. - Simulator Department
+
+Copyright (c) 2026 Layang Layang Flying Academy Sdn. Bhd. All rights reserved.
+
+Please read before installing.
+
+1. FRS keeps the official records of the Simulator Department: checklists, defects,
+   reliability, QTG, AIRAC, forms and the document library. Install it only on
+   computers used by the Simulator Department.
+
+2. The records themselves are kept in the records folders chosen at set-up
+   (the simulators' Google Drive folders). FRS seals every filed record with a
+   SHA-256 fingerprint and keeps a hash-chained audit trail. Do not edit, move or
+   delete files inside the records folders by hand; use FRS.
+
+3. On this computer FRS keeps its settings in AppData and its own folder in
+   Documents\LLFA FSTD Records System (scans, imports, exports, backups).
+
+4. FRS makes no network connections of its own. Google Drive for desktop uploads
+   the records folders.
+
+5. Uninstalling FRS removes the program. It never removes the records folders
+   or the Documents\LLFA FSTD Records System folder. If you also tick "Also remove
+   FRS data", the FRS database is first copied to
+   Documents\LLFA FSTD Records System\04_Backups.
+
+6. Changes to how FRS is used for credited records follow the LLFA FSTD Manual and
+   the approval route of the Chief Flying Instructor.

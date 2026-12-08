@@ -45,13 +45,23 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
-          Copy-Item src-tauri/target/release/llfa-frs.exe out/LLFA_FRS_portable.exe
-          Copy-Item src-tauri/target/release/bundle/msi/*.msi out/
-          Copy-Item src-tauri/target/release/bundle/nsis/*.exe out/
-          Get-ChildItem out -File | Get-FileHash -Algorithm SHA256 |
+          $v = (Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          # The package for the department: one installer and a short note
+          Copy-Item (Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1).FullName "out/LLFA FSTD Records System $v Setup.exe"
+          @(
+            "LLFA FSTD Records System $v",
+            "",
+            "To install or update: double-click 'LLFA FSTD Records System $v Setup.exe'.",
+            "Windows may show 'Windows protected your PC': click More info, then Run anyway.",
+            "Accept the Windows administrator prompt, read the terms, then Install.",
+            "Updating keeps all records and settings. Close FRS before updating.",
+            "",
+            "SHA-256 of the installer (to check it was not changed):"
+          ) | Set-Content "out/READ ME - Install.txt"
+          Get-ChildItem out -File -Filter *.exe | Get-FileHash -Algorithm SHA256 |
             ForEach-Object { "{0}  {1}" -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf) } |
-            Set-Content out/SHA256SUMS.txt
-          Get-Content out/SHA256SUMS.txt
+            Add-Content "out/READ ME - Install.txt"
+          Get-Content "out/READ ME - Install.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: LLFA-FRS-windows-${{ github.sha }}
