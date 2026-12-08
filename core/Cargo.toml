@@ -1,6 +1,6 @@
 [package]
 name = "frs-core"
-version = "2.4.6"
+version = "2.4.7"
 edition = "2021"
 description = "LLFA FSTD Records System - records core (vault, database, audit trail, checklist engine)"
 publish = false
