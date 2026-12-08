@@ -31,6 +31,7 @@
     ],
     "publisher": "Layang Layang Flying Academy Sdn. Bhd.",
     "copyright": "Copyright (c) 2026 Layang Layang Flying Academy Sdn. Bhd. All rights reserved.",
+    "licenseFile": "installer/terms.txt",
     "shortDescription": "FSTD Records System",
     "longDescription": "Records, checklist, defects, reliability, QTG and AIRAC for the LLFA Simulator Department, with sealed files and a hash-chained audit trail.",
     "icon": [
@@ -49,7 +50,6 @@
         "headerImage": "installer/nsis-header.bmp",
         "sidebarImage": "installer/nsis-sidebar.bmp",
         "installMode": "perMachine",
-        "license": "installer/terms.txt",
         "installerHooks": "installer/hooks.nsh",
         "customLanguageFiles": {
           "English": "installer/English.nsh"
